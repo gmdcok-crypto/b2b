@@ -212,10 +212,9 @@ def test_item_price_and_order_roundtrip(trade_client: TestClient) -> None:
     cancelled = trade_client.post("/orders/" + doc + "/cancel")
     assert cancelled.json()["record"]["status"] == "취소"
     actions = [row["action"] for row in trade_client.get("/audit").json()]
-    assert "확정" in actions
-    assert "취소" in actions
-    assert "삭제" in actions
-    assert "등록" in actions
+    assert all(action in ("변경요청", "검토", "승인", "반려") for action in actions)
+    assert "확정" not in actions
+    assert "등록" not in actions
 
 
 def test_supplier_sees_only_own_confirmed_order(auth_env, trade_client: TestClient) -> None:

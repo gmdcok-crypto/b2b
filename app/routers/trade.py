@@ -1078,7 +1078,10 @@ def list_audit(
     db: Session = Depends(db_session),
 ) -> list[dict[str, str]]:
     scope = scoped_supplier(db, authorization)
-    rows = db.scalars(select(AuditLog).order_by(AuditLog.id.desc())).all()
+    price_actions = ("변경요청", "검토", "승인", "반려")
+    rows = db.scalars(
+        select(AuditLog).where(AuditLog.action.in_(price_actions)).order_by(AuditLog.id.desc())
+    ).all()
     if scope is None:
         return [audit_public(row) for row in rows]
     order_ids = [
