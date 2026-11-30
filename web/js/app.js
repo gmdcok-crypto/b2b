@@ -565,6 +565,7 @@
     } else if (state.module === "vendors") {
       box.append(
         field("사용", select("use", ["전체", "사용", "중지"], "전체")),
+        field("분류", select("group", ["전체", ...itemGroupNames()], "전체")),
         field("검색", searchInput("q", "협력사코드, 협력사명, 담당자"))
       );
     } else if (state.module === "accounts") {
@@ -852,6 +853,7 @@
       return [
         { key: "code", label: "협력사코드", width: "108px" },
         { key: "name", label: "협력사명" },
+        { key: "groups", label: "분류", width: "110px", render: (row) => vendorGroups(row).join(", ") },
         { key: "bizNo", label: "사업자번호", width: "120px" },
         { key: "contact", label: "담당자", width: "88px" },
         { key: "phone", label: "전화", width: "120px" },
@@ -1659,6 +1661,18 @@
     return names;
   }
 
+  function vendorGroups(vendor) {
+    if (!vendor || !vendor.name) return [];
+    const itemGroupByCode = new Map(data.items.map((item) => [item.code, item.group]));
+    const groups = new Set();
+    data.prices.forEach((price) => {
+      if (price.draft || price.vendor !== vendor.name) return;
+      const g = itemGroupByCode.get(price.code);
+      if (g) groups.add(g);
+    });
+    return Array.from(groups).sort();
+  }
+
   let groupModalBound = false;
 
   function openGroupManager() {
@@ -2266,6 +2280,7 @@
       return data.vendors.filter((vendor) => {
         if (supplier && vendor.code !== supplierCompany().code) return false;
         if (filters.use && filters.use !== "전체" && vendor.use !== filters.use) return false;
+        if (filters.group && filters.group !== "전체" && !vendorGroups(vendor).includes(filters.group)) return false;
         if (filters.q && !(vendor.code + vendor.name + vendor.contact).toLowerCase().includes(filters.q.toLowerCase())) return false;
         return true;
       });
@@ -2343,15 +2358,17 @@
       cells[2].textContent = record.spec;
       cells[3].textContent = record.unit;
       cells[4].textContent = record.group;
-      cells[5].replaceChildren(stateNode(record.use));
+      cells[5].textContent = record.department || "";
+      cells[6].replaceChildren(stateNode(record.use));
     } else if (state.module === "vendors") {
       cells[0].textContent = record.code;
       cells[1].textContent = record.name;
-      cells[2].textContent = record.bizNo;
-      cells[3].textContent = record.contact;
-      cells[4].textContent = record.phone;
-      cells[5].replaceChildren(stateNode(record.use));
-      cells[6].replaceChildren(stateNode(record.auth || "미인증"));
+      cells[2].textContent = vendorGroups(record).join(", ");
+      cells[3].textContent = record.bizNo;
+      cells[4].textContent = record.contact;
+      cells[5].textContent = record.phone;
+      cells[6].replaceChildren(stateNode(record.use));
+      cells[7].replaceChildren(stateNode(record.auth || "미인증"));
     } else if (state.module === "accounts") {
       cells[0].textContent = record.username;
       cells[1].textContent = record.name;
