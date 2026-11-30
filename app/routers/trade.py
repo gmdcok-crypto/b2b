@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.time import today_kst
 from app.core.tokens import require_buyer, require_roles
-from app.models.catalog import AuditLog, Item, Order, OrderLine, Price, PriceAttachment, PriceHistory
+from app.models.catalog import AuditLog, Item, ItemGroup, Order, OrderLine, Price, PriceAttachment, PriceHistory
 from app.models.supplier import Supplier
 from app.routers.suppliers import db_session, find_supplier
 from app.services.audit import actor_name, add_audit, audit_public, caller, money_text
@@ -20,6 +20,11 @@ from app.services.uploads import attachment_path, save_price_attachment
 
 router = APIRouter(tags=["trade"])
 CODE_PATTERN = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)*$")
+ITEM_GROUPS = ("일반구매", "치공구")
+
+
+class ItemGroupBody(BaseModel):
+    name: str = ""
 
 
 class ItemBody(BaseModel):
@@ -319,7 +324,21 @@ def envelope(record: dict, audit: AuditLog) -> dict:
     return {"record": record, "audit": audit_public(audit)}
 
 
-def apply_item(row: Item, body: ItemBody, *, code: str | None) -> None:
+def ensure_item_groups(db: Session) -> list[ItemGroup]:
+    rows = list(db.scalars(select(ItemGroup).order_by(ItemGroup.sort_order.asc(), ItemGroup.id.asc())))
+    if rows:
+        return rows
+    for index, name in enumerate(ITEM_GROUPS, start=1):
+        db.add(ItemGroup(name=name, sort_order=index))
+    db.flush()
+    return list(db.scalars(select(ItemGroup).order_by(ItemGroup.sort_order.asc(), ItemGroup.id.asc())))
+
+
+def item_group_public(row: ItemGroup) -> dict:
+    return {"id": row.id, "name": row.name}
+
+
+def apply_item(db: Session, row: Item, body: ItemBody, *, code: str | None) -> None:
     name = body.name.strip()
     if not name or len(name) > 100:
         raise AppError("invalid_name", "품명을 입력하세요.")
@@ -327,8 +346,9 @@ def apply_item(row: Item, body: ItemBody, *, code: str | None) -> None:
     group = body.group.strip()
     if not unit or len(unit) > 10:
         raise AppError("invalid_unit", "단위를 선택하세요.")
-    if not group or len(group) > 20:
-        raise AppError("invalid_group", "분류를 선택하세요.")
+    allowed_groups = {item.name for item in ensure_item_groups(db)}
+    if not group or group not in allowed_groups:
+        raise AppError("invalid_group", "등록된 품목 분류를 선택하세요.")
     row.name = name
     row.spec = body.spec.strip()[:120]
     row.unit = unit
@@ -498,8 +518,8 @@ def create_item(
     code = clean_code(body.code)
     if db.scalar(select(Item).where(Item.code == code)) is not None:
         raise AppError("duplicate_code", "이미 있는 품목코드입니다.", 409)
-    row = Item(code=code, name="", spec="", unit="EA", group_name="원자재", use_status="사용")
-    apply_item(row, body, code=code)
+    row = Item(code=code, name="", spec="", unit="EA", group_name="일반구매", use_status="사용")
+    apply_item(db, row, body, code=code)
     db.add(row)
     audit = add_audit(db, user=user, action="등록", target=row.code, after=row.name, note=row.spec)
     db.commit()
@@ -518,7 +538,7 @@ def update_item(
     user = require_trade_buyer(authorization)
     row = find_item(db, code)
     before_use = row.use_status
-    apply_item(row, body, code=None)
+    apply_item(db, row, body, code=None)
     if before_use != row.use_status:
         action = "사용중지" if row.use_status == "중지" else "사용재개"
         audit = add_audit(db, user=user, action=action, target=row.code, before=before_use, after=row.use_status)
@@ -528,6 +548,96 @@ def update_item(
     db.refresh(row)
     db.refresh(audit)
     return envelope(item_public(row), audit)
+
+
+@router.get("/item-groups")
+def list_item_groups(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    require_buyer(authorization)
+    rows = ensure_item_groups(db)
+    db.commit()
+    return {"items": [item_group_public(row) for row in rows]}
+
+
+@router.post("/item-groups", status_code=201)
+def create_item_group(
+    body: ItemGroupBody,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = require_trade_buyer(authorization)
+    name = body.name.strip()
+    if not name or len(name) > 20:
+        raise AppError("invalid_group", "분류명은 1~20자로 입력하세요.")
+    existing = ensure_item_groups(db)
+    if any(row.name == name for row in existing):
+        raise AppError("duplicate_group", "이미 있는 분류명입니다.", 409)
+    next_order = max((row.sort_order for row in existing), default=0) + 1
+    row = ItemGroup(name=name, sort_order=next_order)
+    db.add(row)
+    audit = add_audit(db, user=user, action="등록", target="품목분류", after=name)
+    db.commit()
+    db.refresh(row)
+    db.refresh(audit)
+    return envelope(item_group_public(row), audit)
+
+
+@router.patch("/item-groups/{group_id}")
+def update_item_group(
+    group_id: int,
+    body: ItemGroupBody,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = require_trade_buyer(authorization)
+    ensure_item_groups(db)
+    row = db.scalar(select(ItemGroup).where(ItemGroup.id == group_id))
+    if row is None:
+        raise AppError("not_found", "분류를 찾을 수 없습니다.", 404)
+    name = body.name.strip()
+    if not name or len(name) > 20:
+        raise AppError("invalid_group", "분류명은 1~20자로 입력하세요.")
+    if name != row.name:
+        dup = db.scalar(select(ItemGroup).where(ItemGroup.name == name, ItemGroup.id != group_id))
+        if dup is not None:
+            raise AppError("duplicate_group", "이미 있는 분류명입니다.", 409)
+    old_name = row.name
+    row.name = name
+    if old_name != name:
+        items = list(db.scalars(select(Item).where(Item.group_name == old_name)))
+        for item in items:
+            item.group_name = name
+    audit = add_audit(db, user=user, action="수정", target="품목분류", before=old_name, after=name)
+    db.commit()
+    db.refresh(row)
+    db.refresh(audit)
+    return envelope(item_group_public(row), audit)
+
+
+@router.delete("/item-groups/{group_id}")
+def delete_item_group(
+    group_id: int,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = require_trade_buyer(authorization)
+    all_rows = ensure_item_groups(db)
+    row = next((item for item in all_rows if item.id == group_id), None)
+    if row is None:
+        raise AppError("not_found", "분류를 찾을 수 없습니다.", 404)
+    if len(all_rows) <= 1:
+        raise AppError("last_group", "분류는 최소 1개 이상 있어야 합니다.")
+    in_use = db.scalar(select(Item).where(Item.group_name == row.name).limit(1))
+    if in_use is not None:
+        raise AppError("group_in_use", f"'{row.name}' 분류를 사용 중인 품목이 있어 삭제할 수 없습니다.", 409)
+    old_name = row.name
+    db.delete(row)
+    audit = add_audit(db, user=user, action="삭제", target="품목분류", before=old_name)
+    db.commit()
+    db.refresh(audit)
+    return envelope({"id": group_id, "name": old_name}, audit)
 
 
 @router.get("/prices")

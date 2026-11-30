@@ -602,7 +602,7 @@ html.boot .app { visibility: hidden; }
 @media print {
   @page { size: A4; margin: 12mm; }
   body { background: #fff; }
-  .app, .login, .notice { display: none !important; }
+  .app, .login, .notice, .group-modal { display: none !important; }
   .print-root { display: block; color: #000; }
   .print-root h1 { margin: 0 0 4px; text-align: center; font-size: 22px; letter-spacing: 0.4em; font-weight: 700; }
   .print-meta { display: flex; justify-content: space-between; margin: 0 0 8px; font-size: 12px; }
@@ -618,3 +618,46 @@ html.boot .app { visibility: hidden; }
   .print-parties th { text-align: center; background: #f3f3f3; }
   .print-parties td.lab { width: 72px; background: #fafafa; white-space: nowrap; }
 }
+
+.group-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 29, 44, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+}
+.group-modal[hidden] { display: none; }
+.group-card {
+  width: min(440px, 92vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+  padding: 16px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+}
+.group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.group-head h2 { margin: 0; font-size: 15px; color: var(--navy); }
+.group-add { display: flex; gap: 6px; }
+.group-add input, .group-row input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  font: inherit;
+  font-size: 13px;
+}
+.group-hint { margin: 0; font-size: 12px; color: var(--muted); }
+.group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: 48vh;
+}
+.group-row { display: flex; align-items: center; gap: 6px; }

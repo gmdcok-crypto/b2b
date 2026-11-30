@@ -85,16 +85,16 @@ def test_item_price_and_order_roundtrip(trade_client: TestClient) -> None:
 
     created = trade_client.post(
         "/items",
-        json={"code": "al-1", "name": "알루미늄", "spec": "Ø20", "unit": "M", "group": "원자재"},
+        json={"code": "al-1", "name": "알루미늄", "spec": "Ø20", "unit": "M", "group": "일반구매"},
     )
     assert created.status_code == 201
     assert created.json()["record"]["code"] == "AL-1"
     assert created.json()["record"]["use"] == "사용"
     assert created.json()["audit"]["action"] == "등록"
 
-    stopped = trade_client.patch("/items/AL-1", json={"name": "알루미늄", "spec": "Ø20", "unit": "M", "group": "원자재", "use": "중지"})
+    stopped = trade_client.patch("/items/AL-1", json={"name": "알루미늄", "spec": "Ø20", "unit": "M", "group": "일반구매", "use": "중지"})
     assert stopped.json()["record"]["use"] == "중지"
-    resumed = trade_client.patch("/items/AL-1", json={"name": "알루미늄", "spec": "Ø20", "unit": "M", "group": "원자재", "use": "사용"})
+    resumed = trade_client.patch("/items/AL-1", json={"name": "알루미늄", "spec": "Ø20", "unit": "M", "group": "일반구매", "use": "사용"})
     assert resumed.json()["audit"]["action"] == "사용재개"
 
     denied = trade_client.post(
@@ -164,7 +164,7 @@ def test_item_price_and_order_roundtrip(trade_client: TestClient) -> None:
     assert order.json()["record"]["lines"][0]["price"] == 5000
     trade_client.post(
         "/items",
-        json={"code": "NO-1", "name": "미계약", "unit": "EA", "group": "원자재"},
+        json={"code": "NO-1", "name": "미계약", "unit": "EA", "group": "일반구매"},
     )
     denied = trade_client.post(
         "/orders",
@@ -225,7 +225,7 @@ def test_supplier_sees_only_own_confirmed_order(auth_env, trade_client: TestClie
     created = trade_client.post(
         "/items",
         headers=buyer_headers,
-        json={"code": "AL-1", "name": "알루미늄", "unit": "M", "group": "원자재"},
+        json={"code": "AL-1", "name": "알루미늄", "unit": "M", "group": "일반구매"},
     )
     assert created.status_code == 201
     trade_client.post(
@@ -273,7 +273,7 @@ def test_price_review_and_approve_roles(auth_env, trade_client: TestClient) -> N
     trade_client.post(
         "/items",
         headers=buyer,
-        json={"code": "AL-1", "name": "알루미늄", "unit": "M", "group": "원자재"},
+        json={"code": "AL-1", "name": "알루미늄", "unit": "M", "group": "일반구매"},
     )
     price = trade_client.post(
         "/prices",
@@ -334,7 +334,7 @@ def test_price_reject_keeps_before_and_after_same(auth_env, trade_client: TestCl
     trade_client.post(
         "/items",
         headers=buyer,
-        json={"code": "AL-1", "name": "알루미늄", "unit": "M", "group": "원자재"},
+        json={"code": "AL-1", "name": "알루미늄", "unit": "M", "group": "일반구매"},
     )
     price = trade_client.post(
         "/prices",
@@ -399,3 +399,43 @@ def test_legacy_reject_history_and_audit_display_before_as_after() -> None:
     audit_row = audit_public(legacy_audit)
     assert audit_row["before"] == "1,000"
     assert audit_row["after"] == "1,000"
+
+
+def test_item_group_allows_only_general_purchase_and_jig(auth_env, trade_client: TestClient) -> None:
+    buyer = _login(trade_client, "buyer", "secret-pass")
+    listed = trade_client.get("/item-groups", headers=buyer)
+    assert listed.status_code == 200
+    assert [row["name"] for row in listed.json()["items"]] == ["일반구매", "치공구"]
+
+    rejected = trade_client.post(
+        "/items",
+        headers=buyer,
+        json={"code": "G-1", "name": "볼트", "unit": "EA", "group": "기자재"},
+    )
+    assert rejected.status_code >= 400
+    assert "invalid_group" in rejected.text
+
+    added = trade_client.post("/item-groups", headers=buyer, json={"name": "소모품"})
+    assert added.status_code == 201
+    group_id = added.json()["record"]["id"]
+
+    accepted = trade_client.post(
+        "/items",
+        headers=buyer,
+        json={"code": "J-1", "name": "지그판", "unit": "EA", "group": "소모품"},
+    )
+    assert accepted.status_code == 201
+    assert accepted.json()["record"]["group"] == "소모품"
+
+    renamed = trade_client.patch(f"/item-groups/{group_id}", headers=buyer, json={"name": "보전품"})
+    assert renamed.status_code == 200
+    items = trade_client.get("/items", headers=buyer).json()
+    assert next(row for row in items if row["code"] == "J-1")["group"] == "보전품"
+
+    blocked = trade_client.delete(f"/item-groups/{group_id}", headers=buyer)
+    assert blocked.status_code == 409
+    assert "group_in_use" in blocked.text
+
+    temp = trade_client.post("/item-groups", headers=buyer, json={"name": "임시분류"}).json()["record"]
+    deleted = trade_client.delete(f"/item-groups/{temp['id']}", headers=buyer)
+    assert deleted.status_code == 200

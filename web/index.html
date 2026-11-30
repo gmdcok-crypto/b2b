@@ -86,6 +86,20 @@
       </div>
     </div>
   </div>
+  <div class="group-modal" id="group-modal" hidden>
+    <div class="group-card" role="dialog" aria-modal="true" aria-labelledby="group-modal-title">
+      <div class="group-head">
+        <h2 id="group-modal-title">품목 분류 관리</h2>
+        <button type="button" class="btn" id="group-modal-close">닫기</button>
+      </div>
+      <form class="group-add" id="group-add-form">
+        <input id="group-add-input" type="text" maxlength="20" placeholder="새 분류명 입력" autocomplete="off">
+        <button type="submit" class="btn primary">추가</button>
+      </form>
+      <p class="group-hint">이름을 바꾸면 해당 분류를 쓰는 품목도 함께 바뀝니다. 사용 중인 분류는 삭제할 수 없습니다.</p>
+      <div class="group-list" id="group-list"></div>
+    </div>
+  </div>
   <div class="login" id="login" hidden>
     <form class="login-card" id="login-form">
       <h1>(주)지에스테크 구매 포털</h1>

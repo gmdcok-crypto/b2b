@@ -1,8 +1,8 @@
 (function () {
   const supplier = isSupplierPortal();
-  const data = { orders: [], prices: [], items: [], vendors: [], accounts: [], audit: [] };
+  const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [] };
   const TITLES = { orders: "발주", prices: "단가", items: "품목", vendors: "협력사", accounts: "계정", audit: "이력" };
-  const ITEM_GROUPS = ["원자재", "기자재", "가공품", "포장", "보전", "사출", "소모품"];
+  const ITEM_GROUPS = ["일반구매", "치공구"];
   const ITEM_UNITS = ["EA", "M", "KG", "BOX"];
   let itemSeq = 1;
   let vendorSeq = 1;
@@ -191,6 +191,8 @@
           run: () => setItemUse(inUse ? "중지" : "사용")
         },
         "|",
+        { label: "분류관리", run: openGroupManager },
+        "|",
         { label: "인쇄", enable: () => !!item && !item.draft, run: printCurrent }
       ];
     }
@@ -342,15 +344,21 @@
       .catch(() => []);
   }
 
+  function itemGroupNames() {
+    if (data.itemGroups.length) return data.itemGroups.map((row) => row.name);
+    return ITEM_GROUPS.slice();
+  }
+
   function loadSuppliers() {
     Promise.all([
       fetchList("/orders"),
       fetchList("/prices"),
       fetchList("/items"),
+      supplier ? Promise.resolve([]) : fetchList("/item-groups"),
       fetchList("/suppliers"),
       supplier || !isBuyerAdmin() ? Promise.resolve([]) : fetchList("/buyers"),
       fetchList("/audit")
-    ]).then(([orders, prices, items, vendors, accounts, audit]) => {
+    ]).then(([orders, prices, items, itemGroups, vendors, accounts, audit]) => {
       if (supplier && !readAccessToken()) return;
       const drafts = {
         orders: data.orders.filter((row) => row.draft),
@@ -362,6 +370,7 @@
       data.orders = drafts.orders.concat(orders);
       data.prices = drafts.prices.concat(prices);
       data.items = drafts.items.concat(items);
+      data.itemGroups = itemGroups;
       let vendorRows = vendors.map((row) => Object.assign({ savedName: row.name }, row));
       if (supplier && state.supplierCode) {
         const code = String(state.supplierCode).toUpperCase();
@@ -550,7 +559,7 @@
     } else if (state.module === "items") {
       box.append(
         field("사용", select("use", ["전체", "사용", "중지"], "전체")),
-        field("분류", select("group", ["전체", "원자재", "기자재", "가공품", "포장", "보전", "사출", "소모품"], "전체")),
+        field("분류", select("group", ["전체", ...itemGroupNames()], "전체")),
         field("검색", searchInput("q", "품목코드, 품목명, 규격"))
       );
     } else if (state.module === "vendors") {
@@ -1012,7 +1021,7 @@
       return rows;
     }
     const units = ITEM_UNITS.slice();
-    const groups = ITEM_GROUPS.slice();
+    const groups = itemGroupNames();
     if (record.unit && !units.includes(record.unit)) units.unshift(record.unit);
     if (record.group && !groups.includes(record.group)) groups.unshift(record.group);
     return [
@@ -1648,6 +1657,144 @@
     return names;
   }
 
+  let groupModalBound = false;
+
+  function openGroupManager() {
+    const modal = $("group-modal");
+    if (!modal) return;
+    if (!groupModalBound) {
+      groupModalBound = true;
+      const closeBtn = $("group-modal-close");
+      if (closeBtn) closeBtn.addEventListener("click", closeGroupManager);
+      modal.addEventListener("click", (event) => {
+        if (event.target === modal) closeGroupManager();
+      });
+      const form = $("group-add-form");
+      if (form) {
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          addItemGroup();
+        });
+      }
+    }
+    modal.hidden = false;
+    renderGroupManager();
+    const input = $("group-add-input");
+    if (input) {
+      input.value = "";
+      input.focus();
+    }
+  }
+
+  function closeGroupManager() {
+    const modal = $("group-modal");
+    if (modal) modal.hidden = true;
+  }
+
+  function refreshGroupViews() {
+    renderGroupManager();
+    if (state.module === "items") {
+      renderCriteria();
+      paintList();
+      paintDetail();
+    }
+  }
+
+  function renderGroupManager() {
+    const host = $("group-list");
+    if (!host) return;
+    host.replaceChildren();
+    data.itemGroups.forEach((group) => {
+      const input = el("input", { type: "text", maxlength: "20", value: group.name });
+      const saveBtn = el("button", { type: "button", class: "btn" }, "저장");
+      const delBtn = el("button", { type: "button", class: "btn danger" }, "삭제");
+      saveBtn.addEventListener("click", () => renameItemGroup(group, input.value));
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          renameItemGroup(group, input.value);
+        }
+      });
+      delBtn.addEventListener("click", () => deleteItemGroup(group));
+      host.append(el("div", { class: "group-row" }, input, saveBtn, delBtn));
+    });
+  }
+
+  function addItemGroup() {
+    const input = $("group-add-input");
+    const name = String(input ? input.value : "").trim();
+    if (!name) {
+      toast("추가할 분류명을 입력하세요.");
+      if (input) input.focus();
+      return;
+    }
+    fetch(apiBase() + "/item-groups", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({ name })
+    })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.message || "분류를 추가하지 못했습니다.");
+        if (payload.record) data.itemGroups.push(payload.record);
+        if (payload.audit) data.audit.unshift(payload.audit);
+        if (input) input.value = "";
+        refreshGroupViews();
+        toast("분류를 추가했습니다.");
+      })
+      .catch((error) => toast(error.message || "분류를 추가하지 못했습니다."));
+  }
+
+  function renameItemGroup(group, nextName) {
+    const name = String(nextName || "").trim();
+    if (!name) {
+      toast("분류명을 입력하세요.");
+      return;
+    }
+    if (name === group.name) {
+      toast("변경된 내용이 없습니다.");
+      return;
+    }
+    fetch(apiBase() + "/item-groups/" + encodeURIComponent(group.id), {
+      method: "PATCH",
+      headers: authHeaders(true),
+      body: JSON.stringify({ name })
+    })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.message || "분류를 수정하지 못했습니다.");
+        const oldName = group.name;
+        group.name = payload.record ? payload.record.name : name;
+        data.items.forEach((item) => {
+          if (item.group === oldName) item.group = group.name;
+        });
+        if (state.filters.group === oldName) state.filters.group = group.name;
+        if (payload.audit) data.audit.unshift(payload.audit);
+        refreshGroupViews();
+        toast("분류명을 수정했습니다.");
+      })
+      .catch((error) => toast(error.message || "분류를 수정하지 못했습니다."));
+  }
+
+  function deleteItemGroup(group) {
+    confirmNotice("'" + group.name + "' 분류를 삭제할까요?", () => {
+      fetch(apiBase() + "/item-groups/" + encodeURIComponent(group.id), {
+        method: "DELETE",
+        headers: authHeaders(false)
+      })
+        .then(async (response) => {
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(payload.message || "분류를 삭제하지 못했습니다.");
+          data.itemGroups = data.itemGroups.filter((row) => row.id !== group.id);
+          if (state.filters.group === group.name) delete state.filters.group;
+          if (payload.audit) data.audit.unshift(payload.audit);
+          refreshGroupViews();
+          toast("분류를 삭제했습니다.");
+        })
+        .catch((error) => toast(error.message || "분류를 삭제하지 못했습니다."));
+    }, "삭제");
+  }
+
   function newItem() {
     const current = selectedItem();
     if (current && current.draft && !String(current.code || "").trim()) {
@@ -1661,7 +1808,7 @@
       name: "",
       spec: "",
       unit: "EA",
-      group: "원자재",
+      group: itemGroupNames()[0] || "일반구매",
       use: "사용",
       draft: true
     };
