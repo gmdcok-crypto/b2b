@@ -1072,16 +1072,32 @@ def delete_order(
     return {"record": None, "audit": audit_public(audit)}
 
 
+PRICE_AUDIT_ACTIONS = ("변경요청", "검토", "승인", "반려")
+PRICE_AMOUNT_TEXT = re.compile(r"\d{1,3}(?:,\d{3})*")
+
+
+def is_price_audit(row: AuditLog) -> bool:
+    """단가 관련 이력: 변경요청·검토·승인·반려, 또는 금액이 들어간 등록(단가 등록·일괄 등록)."""
+    if row.action in PRICE_AUDIT_ACTIONS:
+        return True
+    return row.action == "등록" and bool(PRICE_AMOUNT_TEXT.fullmatch(row.after_text or ""))
+
+
 @router.get("/audit")
 def list_audit(
     authorization: str | None = Header(default=None),
     db: Session = Depends(db_session),
 ) -> list[dict[str, str]]:
     scope = scoped_supplier(db, authorization)
-    price_actions = ("변경요청", "검토", "승인", "반려")
-    rows = db.scalars(
-        select(AuditLog).where(AuditLog.action.in_(price_actions)).order_by(AuditLog.id.desc())
-    ).all()
+    rows = [
+        row
+        for row in db.scalars(
+            select(AuditLog)
+            .where(AuditLog.action.in_(PRICE_AUDIT_ACTIONS + ("등록",)))
+            .order_by(AuditLog.id.desc())
+        ).all()
+        if is_price_audit(row)
+    ]
     if scope is None:
         return [audit_public(row) for row in rows]
     order_ids = [

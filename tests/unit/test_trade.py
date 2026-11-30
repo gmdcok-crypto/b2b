@@ -211,10 +211,16 @@ def test_item_price_and_order_roundtrip(trade_client: TestClient) -> None:
 
     cancelled = trade_client.post("/orders/" + doc + "/cancel")
     assert cancelled.json()["record"]["status"] == "취소"
-    actions = [row["action"] for row in trade_client.get("/audit").json()]
-    assert all(action in ("변경요청", "검토", "승인", "반려") for action in actions)
+    audits = trade_client.get("/audit").json()
+    actions = [row["action"] for row in audits]
     assert "확정" not in actions
-    assert "등록" not in actions
+    assert "취소" not in actions
+    assert "삭제" not in actions
+    assert "수정" not in actions
+    price_registrations = [row for row in audits if row["action"] == "등록"]
+    assert price_registrations, "단가 등록 이력이 보여야 합니다."
+    assert all(row["after"].replace(",", "").isdigit() for row in price_registrations)
+    assert all(row["target"] != "AL-1" or row["after"] != "알루미늄" for row in audits)
 
 
 def test_supplier_sees_only_own_confirmed_order(auth_env, trade_client: TestClient) -> None:

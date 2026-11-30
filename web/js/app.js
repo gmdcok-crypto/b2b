@@ -576,7 +576,7 @@
       );
     } else {
       box.append(
-        field("작업", select("action", ["전체", "변경요청", "검토", "승인", "반려"], "전체")),
+        field("작업", select("action", ["전체", "변경요청", "검토", "승인", "반려", "등록"], "전체")),
         field("검색", searchInput("q", "대상, 사용자, 내용"))
       );
     }
@@ -2306,7 +2306,9 @@
       : [];
     const tradedCodes = supplier ? supplierItemCodes() : new Set();
     return data.audit.filter((row) => {
-      if (!["변경요청", "검토", "승인", "반려"].includes(row.action)) return false;
+      const isPriceAction = ["변경요청", "검토", "승인", "반려"].includes(row.action)
+        || (row.action === "등록" && /^\d{1,3}(,\d{3})*$/.test(String(row.after || "")));
+      if (!isPriceAction) return false;
       if (supplier && row.user !== supplierCompany().name && !visibleOrders.includes(row.target) && !tradedCodes.has(row.target)) return false;
       if (filters.action && filters.action !== "전체" && row.action !== filters.action) return false;
       if (filters.q && !(row.user + row.target + row.note + row.action).toLowerCase().includes(filters.q.toLowerCase())) return false;
