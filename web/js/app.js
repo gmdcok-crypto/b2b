@@ -630,7 +630,9 @@
     if (!host) return;
     const rows = sortRows(filtered());
     const columns = listColumns();
-    host.replaceChildren(gridTable(columns, rows, true));
+    const table = gridTable(columns, rows, true);
+    if (state.module === "vendors") table.style.minWidth = "880px";
+    host.replaceChildren(table);
     const meta = document.querySelector(".list-pane .cap-meta, .audit-pane .cap-meta");
     if (meta) meta.textContent = rows.length + "건";
     const body = host.querySelector("tbody");
@@ -851,14 +853,14 @@
     }
     if (state.module === "vendors") {
       return [
-        { key: "code", label: "협력사코드", width: "108px" },
-        { key: "name", label: "협력사명" },
-        { key: "groups", label: "분류", width: "110px", render: (row) => vendorGroups(row).join(", ") },
-        { key: "bizNo", label: "사업자번호", width: "120px" },
-        { key: "contact", label: "담당자", width: "88px" },
-        { key: "phone", label: "전화", width: "120px" },
-        { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) },
-        { key: "auth", label: "인증유무", width: "72px", render: (row) => stateNode(row.auth || "미인증") }
+        { key: "code", label: "협력사코드", width: "100px" },
+        { key: "name", label: "협력사명", width: "210px" },
+        { key: "bizNo", label: "사업자번호", width: "118px" },
+        { key: "contact", label: "담당자", width: "84px" },
+        { key: "phone", label: "전화", width: "118px" },
+        { key: "use", label: "사용", width: "60px", render: (row) => stateNode(row.use) },
+        { key: "auth", label: "인증유무", width: "70px", render: (row) => stateNode(row.auth || "미인증") },
+        { key: "groups", label: "분류", width: "120px", render: (row) => vendorGroups(row).join(", ") }
       ];
     }
     if (state.module === "accounts") {
@@ -2363,12 +2365,12 @@
     } else if (state.module === "vendors") {
       cells[0].textContent = record.code;
       cells[1].textContent = record.name;
-      cells[2].textContent = vendorGroups(record).join(", ");
-      cells[3].textContent = record.bizNo;
-      cells[4].textContent = record.contact;
-      cells[5].textContent = record.phone;
-      cells[6].replaceChildren(stateNode(record.use));
-      cells[7].replaceChildren(stateNode(record.auth || "미인증"));
+      cells[2].textContent = record.bizNo;
+      cells[3].textContent = record.contact;
+      cells[4].textContent = record.phone;
+      cells[5].replaceChildren(stateNode(record.use));
+      cells[6].replaceChildren(stateNode(record.auth || "미인증"));
+      cells[7].textContent = vendorGroups(record).join(", ");
     } else if (state.module === "accounts") {
       cells[0].textContent = record.username;
       cells[1].textContent = record.name;
