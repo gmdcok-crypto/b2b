@@ -1679,6 +1679,12 @@
     }
     modal.hidden = false;
     renderGroupManager();
+    fetchList("/item-groups").then((rows) => {
+      if (rows.length) {
+        data.itemGroups = rows;
+        renderGroupManager();
+      }
+    });
     const input = $("group-add-input");
     if (input) {
       input.value = "";

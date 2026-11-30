@@ -405,7 +405,7 @@ def test_item_group_allows_only_general_purchase_and_jig(auth_env, trade_client:
     buyer = _login(trade_client, "buyer", "secret-pass")
     listed = trade_client.get("/item-groups", headers=buyer)
     assert listed.status_code == 200
-    assert [row["name"] for row in listed.json()["items"]] == ["일반구매", "치공구"]
+    assert [row["name"] for row in listed.json()] == ["일반구매", "치공구"]
 
     rejected = trade_client.post(
         "/items",

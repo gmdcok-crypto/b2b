@@ -554,11 +554,11 @@ def update_item(
 def list_item_groups(
     authorization: str | None = Header(default=None),
     db: Session = Depends(db_session),
-) -> dict:
+) -> list[dict]:
     require_buyer(authorization)
     rows = ensure_item_groups(db)
     db.commit()
-    return {"items": [item_group_public(row) for row in rows]}
+    return [item_group_public(row) for row in rows]
 
 
 @router.post("/item-groups", status_code=201)
