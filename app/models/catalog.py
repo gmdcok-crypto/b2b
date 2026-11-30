@@ -30,6 +30,7 @@ class Item(Base):
     spec: Mapped[str] = mapped_column(String(120), default="", server_default="")
     unit: Mapped[str] = mapped_column(String(10))
     group_name: Mapped[str] = mapped_column(String(20))
+    department: Mapped[str] = mapped_column(String(40), default="", server_default="")
     use_status: Mapped[str] = mapped_column(String(10), default="사용", server_default="사용")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

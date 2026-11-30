@@ -33,6 +33,7 @@ class ItemBody(BaseModel):
     spec: str = ""
     unit: str = ""
     group: str = ""
+    department: str = ""
     use: str = "사용"
 
 
@@ -162,6 +163,7 @@ def item_public(row: Item) -> dict[str, str]:
         "spec": row.spec or "",
         "unit": row.unit,
         "group": row.group_name,
+        "department": row.department or "",
         "use": row.use_status,
     }
 
@@ -353,6 +355,7 @@ def apply_item(db: Session, row: Item, body: ItemBody, *, code: str | None) -> N
     row.spec = body.spec.strip()[:120]
     row.unit = unit
     row.group_name = group
+    row.department = body.department.strip()[:40]
     row.use_status = clean_use(body.use or "사용")
     if code is not None:
         row.code = code

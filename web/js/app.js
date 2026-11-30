@@ -844,6 +844,7 @@
         { key: "spec", label: "규격", width: "140px" },
         { key: "unit", label: "단위", width: "56px" },
         { key: "group", label: "분류", width: "72px" },
+        { key: "department", label: "부서", width: "110px" },
         { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) }
       ];
     }
@@ -1032,7 +1033,8 @@
         { label: "분류", key: "group", edit: true, options: groups }
       ],
       [{ label: "품목명", key: "name", edit: true, span: true }],
-      [{ label: "규격", key: "spec", edit: true, span: true }]
+      [{ label: "규격", key: "spec", edit: true, span: true }],
+      [{ label: "부서", key: "department", edit: true, span: true }]
     ];
   }
 
@@ -1815,6 +1817,7 @@
       spec: "",
       unit: "EA",
       group: itemGroupNames()[0] || "일반구매",
+      department: "",
       use: "사용",
       draft: true
     };
@@ -1861,6 +1864,7 @@
       spec: String(item.spec || "").trim(),
       unit: item.unit,
       group: item.group,
+      department: String(item.department || "").trim(),
       use: item.use || "사용"
     };
     const path = creating ? "/items" : "/items/" + encodeURIComponent(item.code);
@@ -1891,6 +1895,7 @@
         spec: item.spec || "",
         unit: item.unit,
         group: item.group,
+        department: String(item.department || "").trim(),
         use: next
       })
     })
