@@ -691,6 +691,9 @@
             input.addEventListener("input", () => {
               if (field.biz) applyBizNoInput(input, record);
               else record[field.key] = input.value;
+              if (state.module === "accounts" && field.key === "username" && !record.draft) {
+                state.selectedId = record.username;
+              }
               syncListRow(record);
               paintTab();
               renderStatus();
