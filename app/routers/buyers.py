@@ -118,8 +118,18 @@ def update_buyer(
     use = clean_use(body.use or "사용")
     if me is not None and me.id == row.id and use == "중지":
         raise AppError("invalid_use", "로그인한 본인 계정은 중지할 수 없습니다.")
+    next_username = clean_username(body.username) if body.username.strip() else row.username
+    renamed = next_username != row.username
+    if renamed:
+        if me is not None and me.id == row.id:
+            raise AppError("invalid_username", "로그인한 본인 아이디는 변경할 수 없습니다. 다른 관리자에게 요청하세요.", 409)
+        taken = db.scalar(select(BuyerAccount).where(BuyerAccount.username == next_username))
+        if taken is not None:
+            raise AppError("duplicate_username", "이미 있는 아이디입니다.", 409)
     ensure_role_coverage(db, row=row, next_role=role, next_use=use)
-    before = row.display_name + "/" + row.role + "/" + row.use_status
+    before = row.username + " " + row.display_name + "/" + row.role + "/" + row.use_status
+    old_username = row.username
+    row.username = next_username
     row.display_name = name
     row.role = role
     row.use_status = use
@@ -129,11 +139,16 @@ def update_buyer(
         db,
         user=user,
         action="수정",
-        target=row.username,
+        target=next_username,
         before=before,
-        after=name + "/" + role + "/" + use,
+        after=(next_username + " " if renamed else "") + name + "/" + role + "/" + use,
+        note=("아이디 " + old_username + " → " + next_username) if renamed else "",
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppError("duplicate_username", "이미 있는 아이디입니다.", 409) from exc
     db.refresh(row)
     db.refresh(audit)
     return {"record": buyer_public(row), "audit": audit_public(audit)}

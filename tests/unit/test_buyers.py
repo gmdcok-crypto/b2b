@@ -163,3 +163,43 @@ def test_env_password_does_not_overwrite_managed_password(buyer_client: TestClie
     again = buyer_client.post("/auth/login", json={"username": "gstec", "password": "changed-pass"})
     assert again.status_code == 200
     assert again.json()["role"] == "admin"
+
+def test_admin_can_rename_other_account_and_login_with_new_id(buyer_client: TestClient) -> None:
+    headers = _login(buyer_client, "gstec", "secret-pass")
+    created = buyer_client.post(
+        "/buyers",
+        headers=headers,
+        json={"username": "staff3", "name": "최담당", "role": "담당", "use": "사용", "password": "password1"},
+    )
+    assert created.status_code == 201
+
+    dup = buyer_client.patch(
+        "/buyers/staff3",
+        headers=headers,
+        json={"username": "buyer", "name": "최담당", "role": "담당", "use": "사용", "password": ""},
+    )
+    assert dup.status_code == 409
+    assert dup.json()["code"] == "duplicate_username"
+
+    renamed = buyer_client.patch(
+        "/buyers/staff3",
+        headers=headers,
+        json={"username": "staff4", "name": "최담당", "role": "담당", "use": "사용", "password": ""},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["record"]["username"] == "staff4"
+
+    old_login = buyer_client.post("/auth/login", json={"username": "staff3", "password": "password1"})
+    assert old_login.status_code == 401
+    new_login = buyer_client.post("/auth/login", json={"username": "staff4", "password": "password1"})
+    assert new_login.status_code == 200
+
+
+def test_admin_cannot_rename_own_account(buyer_client: TestClient) -> None:
+    headers = _login(buyer_client, "gstec", "secret-pass")
+    denied = buyer_client.patch(
+        "/buyers/gstec",
+        headers=headers,
+        json={"username": "gstec2", "name": "지에스관리", "role": "admin", "use": "사용", "password": ""},
+    )
+    assert denied.status_code == 409

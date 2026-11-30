@@ -377,7 +377,7 @@
         vendorRows = vendorRows.filter((row) => String(row.code || "").toUpperCase() === code);
       }
       data.vendors = drafts.vendors.concat(vendorRows);
-      data.accounts = drafts.accounts.concat(accounts.map((row) => Object.assign({ password: "" }, row)));
+      data.accounts = drafts.accounts.concat(accounts.map((row) => Object.assign({ password: "", savedUsername: row.username }, row)));
       data.audit = audit;
       if (supplier) {
         const company = supplierCompany();
@@ -1017,7 +1017,7 @@
     if (state.module === "accounts") {
       const rows = [
         [
-          { label: "아이디", key: "username", edit: !!record.draft },
+          { label: "아이디", key: "username", edit: true },
           { label: "사용", key: "use", edit: !record.draft, options: ["사용", "중지"] },
           { label: "역할", key: "role", edit: true, options: ["관리자", "담당", "승인자"] },
           { label: "이름", key: "name", edit: true }
@@ -1372,7 +1372,7 @@
       use: account.use || "사용",
       password: password
     };
-    const path = creating ? "/buyers" : "/buyers/" + encodeURIComponent(account.username);
+    const path = creating ? "/buyers" : "/buyers/" + encodeURIComponent(account.savedUsername || account.username);
     fetch(apiBase() + path, {
       method: creating ? "POST" : "PATCH",
       headers: authHeaders(true),
@@ -1383,6 +1383,7 @@
         if (!response.ok) throw new Error(body.message || "계정을 저장하지 못했습니다.");
         const saved = body.record || body;
         Object.assign(account, saved);
+        account.savedUsername = saved.username || account.username;
         account.draft = false;
         account.password = "";
         delete account.tempId;
@@ -1413,11 +1414,11 @@
     if (!account || account.draft) return;
     account.use = use;
     account.password = "";
-    fetch(apiBase() + "/buyers/" + encodeURIComponent(account.username), {
+    fetch(apiBase() + "/buyers/" + encodeURIComponent(account.savedUsername || account.username), {
       method: "PATCH",
       headers: authHeaders(true),
       body: JSON.stringify({
-        username: account.username,
+        username: account.savedUsername || account.username,
         name: account.name,
         role: account.role,
         use: use,
@@ -1428,6 +1429,7 @@
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.message || "사용 여부를 바꾸지 못했습니다.");
         Object.assign(account, body.record || body);
+        account.savedUsername = account.username;
         account.password = "";
         if (body.audit) data.audit.unshift(body.audit);
         syncListRow(account);
@@ -1451,7 +1453,7 @@
       if (input) input.focus();
       return;
     }
-    fetch(apiBase() + "/buyers/" + encodeURIComponent(account.username) + "/password", {
+    fetch(apiBase() + "/buyers/" + encodeURIComponent(account.savedUsername || account.username) + "/password", {
       method: "POST",
       headers: authHeaders(true),
       body: JSON.stringify({ password: password })
