@@ -15,7 +15,7 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, insert, select
 from sqlalchemy.orm import Session
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,13 +131,16 @@ def import_excel(path: Path, db_url: str, *, effective_from: date, dry_run: bool
         key = (norm_vendor(r.get(3, "")), r.get(4, "").strip(), r.get(5, "").strip())
         unit_map.setdefault(key, u)
 
-    # 거래처 상세 매핑
+    # 거래처 상세 매핑 (대소문자 무시 키)
     vendor_meta: dict[str, dict[str, str]] = {}
+    vendor_canonical: dict[str, str] = {}
     for r in vendor_rows:
         vname = norm_vendor(r.get(2, ""))
         if not vname:
             continue
-        vendor_meta[vname] = {
+        key = vname.lower()
+        vendor_canonical[key] = vname
+        vendor_meta[key] = {
             "biz_no": r.get(3, "").strip()[:20],
             "contact": r.get(4, "").strip()[:50],
             "phone": r.get(5, "").strip()[:30],
@@ -147,6 +150,9 @@ def import_excel(path: Path, db_url: str, *, effective_from: date, dry_run: bool
     records: list[dict] = []
     for r in gen_rows:
         vname = norm_vendor(r.get(4, ""))
+        vkey = vname.lower()
+        if vkey:
+            vendor_canonical.setdefault(vkey, vname)
         name = r.get(2, "").strip()[:100]
         spec = r.get(3, "").strip()[:120]
         unit = unit_map.get((vname, name, spec), "EA")
@@ -158,12 +164,15 @@ def import_excel(path: Path, db_url: str, *, effective_from: date, dry_run: bool
                 "unit": unit,
                 "group": "일반구매",
                 "department": "",
-                "vendor": vname,
+                "vendor_key": vkey,
                 "price": clean_price(r.get(5, "")),
             }
         )
     for r in jig_rows:
         vname = norm_vendor(r.get(5, ""))
+        vkey = vname.lower()
+        if vkey:
+            vendor_canonical.setdefault(vkey, vname)
         name = r.get(3, "").strip()[:100]
         spec = r.get(4, "").strip()[:120]
         records.append(
@@ -174,12 +183,12 @@ def import_excel(path: Path, db_url: str, *, effective_from: date, dry_run: bool
                 "unit": "EA",
                 "group": "치공구",
                 "department": r.get(7, "").strip()[:40],
-                "vendor": vname,
+                "vendor_key": vkey,
                 "price": clean_price(r.get(6, "")),
             }
         )
 
-    all_vendors = sorted({rec["vendor"] for rec in records if rec["vendor"]} | set(vendor_meta.keys()))
+    all_vendor_keys = sorted(vendor_canonical.keys())
 
     stats = {
         "vendors_created": 0,
@@ -191,9 +200,9 @@ def import_excel(path: Path, db_url: str, *, effective_from: date, dry_run: bool
     }
 
     if dry_run:
-        stats["vendors_created"] = len(all_vendors)
+        stats["vendors_created"] = len(all_vendor_keys)
         stats["items_created"] = len({rec["code"] for rec in records})
-        stats["prices_created"] = sum(1 for rec in records if rec["vendor"] and rec["price"])
+        stats["prices_created"] = sum(1 for rec in records if rec["vendor_key"] and rec["price"])
         return stats
 
     engine = create_engine(to_sqlalchemy_url(db_url), pool_pre_ping=True)
@@ -205,25 +214,27 @@ def import_excel(path: Path, db_url: str, *, effective_from: date, dry_run: bool
                 db.add(ItemGroup(name=gname, sort_order=idx))
         db.flush()
 
-        # 2. 협력사 등록/보강
+        # 2. 협력사 등록/보강 (다건 일괄 INSERT)
         suppliers = list(db.scalars(select(Supplier)))
-        supplier_by_name = {norm_vendor(s.name): s for s in suppliers}
+        supplier_by_key = {norm_vendor(s.name).lower(): s for s in suppliers}
         supplier_codes = {s.code for s in suppliers}
-        for vname in all_vendors:
-            meta = vendor_meta.get(vname, {})
-            row = supplier_by_name.get(vname)
+        new_suppliers: list[dict] = []
+        for vkey in all_vendor_keys:
+            vname = vendor_canonical[vkey]
+            meta = vendor_meta.get(vkey, {})
+            row = supplier_by_key.get(vkey)
             if row is None:
                 code = next_seq_code(supplier_codes, "V-")
-                row = Supplier(
-                    code=code,
-                    name=vname[:100],
-                    biz_no=meta.get("biz_no", ""),
-                    contact=meta.get("contact", ""),
-                    phone=meta.get("phone", ""),
-                    use_status="사용",
+                new_suppliers.append(
+                    {
+                        "code": code,
+                        "name": vname[:100],
+                        "biz_no": meta.get("biz_no") or None,
+                        "contact": meta.get("contact", ""),
+                        "phone": meta.get("phone", ""),
+                        "use_status": "사용",
+                    }
                 )
-                db.add(row)
-                supplier_by_name[vname] = row
                 stats["vendors_created"] += 1
             else:
                 changed = False
@@ -233,24 +244,32 @@ def import_excel(path: Path, db_url: str, *, effective_from: date, dry_run: bool
                         changed = True
                 if changed:
                     stats["vendors_updated"] += 1
+        if new_suppliers:
+            db.execute(insert(Supplier), new_suppliers)
         db.flush()
+        supplier_by_key = {norm_vendor(s.name).lower(): s for s in db.scalars(select(Supplier))}
 
-        # 3. 품목 등록/갱신
+        # 3. 품목 등록/갱신 (다건 일괄 INSERT)
         items_by_code = {item.code.upper(): item for item in db.scalars(select(Item))}
+        new_items: list[dict] = []
+        seen_new_codes: set[str] = set()
         for rec in records:
             row = items_by_code.get(rec["code"])
             if row is None:
-                row = Item(
-                    code=rec["code"],
-                    name=rec["name"] or rec["code"],
-                    spec=rec["spec"],
-                    unit=rec["unit"] or "EA",
-                    group_name=rec["group"],
-                    department=rec["department"],
-                    use_status="사용",
+                if rec["code"] in seen_new_codes:
+                    continue
+                seen_new_codes.add(rec["code"])
+                new_items.append(
+                    {
+                        "code": rec["code"],
+                        "name": rec["name"] or rec["code"],
+                        "spec": rec["spec"],
+                        "unit": rec["unit"] or "EA",
+                        "group_name": rec["group"],
+                        "department": rec["department"],
+                        "use_status": "사용",
+                    }
                 )
-                db.add(row)
-                items_by_code[rec["code"]] = row
                 stats["items_created"] += 1
             else:
                 row.name = rec["name"] or row.name
@@ -259,50 +278,65 @@ def import_excel(path: Path, db_url: str, *, effective_from: date, dry_run: bool
                 row.group_name = rec["group"]
                 row.department = rec["department"]
                 stats["items_updated"] += 1
+        if new_items:
+            db.execute(insert(Item), new_items)
         db.flush()
+        items_by_code = {item.code.upper(): item for item in db.scalars(select(Item))}
 
-        # 4. 계약단가 등록/갱신
+        # 4. 계약단가 등록/갱신 (다건 일괄 INSERT)
         existing_prices = list(db.scalars(select(Price)))
         price_by_pair = {(p.item_id, p.supplier_id): p for p in existing_prices}
         price_docs = {p.doc_no for p in existing_prices}
+        new_prices: list[dict] = []
+        new_price_docs: dict[str, int] = {}
         for rec in records:
-            if not rec["vendor"] or not rec["price"]:
+            if not rec["vendor_key"] or not rec["price"]:
                 continue
             item = items_by_code[rec["code"]]
-            supplier = supplier_by_name[rec["vendor"]]
+            supplier = supplier_by_key[rec["vendor_key"]]
             pair = (item.id, supplier.id)
             prow = price_by_pair.get(pair)
             if prow is None:
                 doc_no = next_seq_code(price_docs, "P-")
-                prow = Price(
-                    doc_no=doc_no,
-                    item_id=item.id,
-                    supplier_id=supplier.id,
-                    amount=rec["price"],
-                    effective_from=effective_from,
-                    status="적용중",
-                    note="엑셀 일괄 등록",
+                new_prices.append(
+                    {
+                        "doc_no": doc_no,
+                        "item_id": item.id,
+                        "supplier_id": supplier.id,
+                        "amount": rec["price"],
+                        "valid_from": effective_from,
+                        "status": "적용중",
+                        "note": "엑셀 일괄 등록",
+                    }
                 )
-                db.add(prow)
-                db.flush()
-                db.add(
-                    PriceHistory(
-                        price_id=prow.id,
-                        entry_date=effective_from,
-                        entry_type="등록",
-                        before_amount=None,
-                        after_amount=rec["price"],
-                        actor="일괄등록",
-                        note="엑셀 일괄 등록",
-                    )
-                )
-                price_by_pair[pair] = prow
+                new_price_docs[doc_no] = rec["price"]
+                price_by_pair[pair] = True  # type: ignore[assignment]
                 stats["prices_created"] += 1
-            else:
+            elif prow is not True:
                 prow.amount = rec["price"]
-                prow.effective_from = effective_from
+                prow.valid_from = effective_from
                 prow.status = "적용중"
                 stats["prices_updated"] += 1
+
+        if new_prices:
+            db.execute(insert(Price), new_prices)
+            db.flush()
+            inserted = list(db.scalars(select(Price).where(Price.doc_no.in_(list(new_price_docs.keys())))))
+            db.execute(
+                insert(PriceHistory),
+                [
+                    {
+                        "price_id": prow.id,
+                        "entry_date": effective_from,
+                        "entry_type": "등록",
+                        "before_amount": None,
+                        "after_amount": new_price_docs[prow.doc_no],
+                        "actor": "일괄등록",
+                        "note": "엑셀 일괄 등록",
+                    }
+                    for prow in inserted
+                ],
+            )
 
         db.commit()
     return stats
