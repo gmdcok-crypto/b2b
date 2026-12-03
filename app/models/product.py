@@ -30,6 +30,7 @@ class Product(Base):
     code: Mapped[str] = mapped_column(String(20), unique=True)
     name: Mapped[str] = mapped_column(String(100))
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id", ondelete="RESTRICT"))
+    project: Mapped[str] = mapped_column(String(100), default="", server_default="")
     unit: Mapped[str] = mapped_column(String(10), default="EA", server_default="EA")
     note: Mapped[str] = mapped_column(String(200), default="", server_default="")
     use_status: Mapped[str] = mapped_column(String(10), default="사용", server_default="사용")

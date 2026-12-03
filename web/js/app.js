@@ -666,7 +666,7 @@
       box.append(
         field("사용", select("use", ["전체", "사용", "중지"], "전체")),
         field("회사", select("company", ["전체", ...companyNames], "전체")),
-        field("검색", searchInput("q", "제품코드, 제품명"))
+        field("검색", searchInput("q", "제품코드, 제품명, 프로젝트"))
       );
     } else if (state.module === "vendors") {
       box.append(
@@ -982,7 +982,8 @@
       return [
         { key: "code", label: "제품코드", width: "124px" },
         { key: "name", label: "제품명" },
-        { key: "company", label: "회사", width: "160px" },
+        { key: "project", label: "프로젝트", width: "140px" },
+        { key: "company", label: "회사", width: "150px" },
         { key: "unit", label: "단위", width: "56px" },
         {
           key: "bomLines",
@@ -1211,6 +1212,7 @@
           { label: "회사", key: "company", edit: true, options: companies }
         ],
         [{ label: "제품명", key: "name", edit: true, span: true }],
+        [{ label: "프로젝트", key: "project", edit: true, span: true }],
         [{ label: "비고", key: "note", edit: true, span: true }]
       ];
     }
@@ -2160,6 +2162,7 @@
       code: "",
       name: "",
       company: defaultCompany,
+      project: "",
       unit: "EA",
       note: "",
       use: "사용",
@@ -2205,6 +2208,7 @@
       code: code,
       name: name,
       company: product.company,
+      project: String(product.project || "").trim(),
       unit: product.unit || "EA",
       note: String(product.note || "").trim(),
       use: product.use || "사용"
@@ -2345,6 +2349,7 @@
       body: JSON.stringify({
         name: product.name,
         company: product.company,
+        project: product.project || "",
         unit: product.unit || "EA",
         note: product.note || "",
         use: next
@@ -2717,7 +2722,7 @@
       return data.products.filter((product) => {
         if (filters.use && filters.use !== "전체" && product.use !== filters.use) return false;
         if (filters.company && filters.company !== "전체" && product.company !== filters.company) return false;
-        if (filters.q && !(product.code + product.name + (product.company || "")).toLowerCase().includes(filters.q.toLowerCase())) return false;
+        if (filters.q && !(product.code + product.name + (product.project || "") + (product.company || "")).toLowerCase().includes(filters.q.toLowerCase())) return false;
         return true;
       });
     }
@@ -2820,10 +2825,11 @@
     } else if (state.module === "products") {
       cells[0].textContent = record.code;
       cells[1].textContent = record.name;
-      cells[2].textContent = record.company || "";
-      cells[3].textContent = record.unit || "EA";
-      cells[4].textContent = String(productBomLines(record).filter((line) => line.code).length || record.bomLines || 0);
-      cells[5].replaceChildren(stateNode(record.use));
+      cells[2].textContent = record.project || "";
+      cells[3].textContent = record.company || "";
+      cells[4].textContent = record.unit || "EA";
+      cells[5].textContent = String(productBomLines(record).filter((line) => line.code).length || record.bomLines || 0);
+      cells[6].replaceChildren(stateNode(record.use));
     } else if (state.module === "sales") {
       cells[0].textContent = record.code || "";
       cells[1].textContent = record.address || "";

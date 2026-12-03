@@ -22,6 +22,7 @@ class ProductBody(BaseModel):
     code: str = ""
     name: str = ""
     company: str = ""
+    project: str = ""
     unit: str = "EA"
     note: str = ""
     use: str = "사용"
@@ -48,6 +49,7 @@ def product_public(row: Product, company: Company, *, bom_lines: int = 0) -> dic
         "name": row.name,
         "company": company.name,
         "companyCode": company.code,
+        "project": row.project or "",
         "unit": row.unit or "EA",
         "note": row.note or "",
         "use": row.use_status,
@@ -119,9 +121,11 @@ def apply_product(db: Session, row: Product, body: ProductBody, *, code: str | N
     if not name or len(name) > 100:
         raise AppError("invalid_name", "제품명을 입력하세요.")
     unit = (body.unit or "EA").strip()[:10] or "EA"
+    project = body.project.strip()[:100]
     company = find_company(db, body.company)
     row.name = name
     row.company_id = company.id
+    row.project = project
     row.unit = unit
     row.note = body.note.strip()[:200]
     row.use_status = clean_use(body.use or "사용")
@@ -240,7 +244,7 @@ def create_product(
     code = clean_code(body.code)
     if db.scalar(select(Product).where(Product.code == code)):
         raise AppError("duplicate", "이미 있는 제품코드입니다.", 409)
-    row = Product(code=code, name="", company_id=0, unit="EA", use_status="사용")
+    row = Product(code=code, name="", company_id=0, project="", unit="EA", use_status="사용")
     company = apply_product(db, row, body, code=code)
     db.add(row)
     audit = add_audit(db, user=user, action="등록", target=code, after=row.name, note=company.name)
