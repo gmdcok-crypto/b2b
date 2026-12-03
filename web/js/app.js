@@ -1,8 +1,8 @@
 (function () {
   const supplier = isSupplierPortal();
   const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [] };
-  const TITLES = { orders: "발주", prices: "단가", items: "품목", vendors: "협력사", accounts: "계정", audit: "이력" };
-  const ITEM_GROUPS = ["일반구매", "치공구"];
+  const TITLES = { orders: "발주", prices: "단가", items: "품목", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업" };
+  const ITEM_GROUPS = ["일반구매", "치공구", "양산품"];
   const ITEM_UNITS = ["EA", "M", "KG", "BOX"];
   let itemSeq = 1;
   let vendorSeq = 1;
@@ -244,6 +244,9 @@
         "|",
         { label: "인쇄", enable: () => !!account && !account.draft, run: printCurrent }
       ];
+    }
+    if (state.module === "sales") {
+      return [{ label: "조회", kind: "primary", run: () => toast("기본 자료 정립 후 영업 수주·BOM·발주를 진행합니다.") }];
     }
     return [
       { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
@@ -491,6 +494,8 @@
     if (userLabel) userLabel.textContent = "아이디";
     const accountsNav = $("nav-accounts");
     if (accountsNav) accountsNav.hidden = true;
+    const salesNav = $("nav-sales");
+    if (salesNav) salesNav.hidden = false;
     const help = $("login-help");
     if (help) {
       help.replaceChildren(
@@ -520,6 +525,8 @@
     if (vendorNav) vendorNav.textContent = "회사정보";
     const accountsNav = $("nav-accounts");
     if (accountsNav) accountsNav.hidden = true;
+    const salesNav = $("nav-sales");
+    if (salesNav) salesNav.hidden = true;
     const loginTitle = document.querySelector("#login h1");
     if (loginTitle) loginTitle.textContent = "(주)지에스테크 협력사 포털";
     const userLabel = document.querySelector("#login-user-label span");
@@ -574,6 +581,8 @@
         field("사용", select("use", ["전체", "사용", "중지"], "전체")),
         field("검색", searchInput("q", "아이디, 이름"))
       );
+    } else if (state.module === "sales") {
+      box.append(field("안내", el("span", { class: "tilde" }, "기본 자료 정립 후 진행")));
     } else {
       box.append(
         field("작업", select("action", ["전체", "변경요청", "검토", "승인", "반려", "등록"], "전체")),
@@ -611,6 +620,20 @@
     if (state.module === "audit") {
       root.append(pane("audit-pane", "변경 이력", "audit-cap"));
       paintList();
+      paintTab();
+      return;
+    }
+    if (state.module === "sales") {
+      const sales = pane("audit-pane", "영업", "sales-cap");
+      root.append(sales);
+      const host = sales.querySelector(".grid-scroll");
+      if (host) {
+        host.replaceChildren(
+          el("div", { class: "empty" }, "계획: 바이어 PDF 수주 → 파트·수량·납기 반영 → BOM 자재소요 → 거래처별 발주. 기본 자료 정립 후 실행합니다.")
+        );
+      }
+      const meta = sales.querySelector(".cap-meta");
+      if (meta) meta.textContent = "계획";
       paintTab();
       return;
     }
@@ -852,6 +875,7 @@
         { key: "spec", label: "규격", width: "140px" },
         { key: "unit", label: "단위", width: "56px" },
         { key: "group", label: "분류", width: "72px" },
+        { key: "division", label: "구분", width: "110px" },
         { key: "department", label: "부서", width: "110px" },
         { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) }
       ];
@@ -1042,6 +1066,7 @@
       ],
       [{ label: "품목명", key: "name", edit: true, span: true }],
       [{ label: "규격", key: "spec", edit: true, span: true }],
+      [{ label: "구분", key: "division", edit: true, span: true }],
       [{ label: "부서", key: "department", edit: true, span: true }]
     ];
   }
@@ -1839,6 +1864,7 @@
       spec: "",
       unit: "EA",
       group: itemGroupNames()[0] || "일반구매",
+      division: "",
       department: "",
       use: "사용",
       draft: true
@@ -1886,6 +1912,7 @@
       spec: String(item.spec || "").trim(),
       unit: item.unit,
       group: item.group,
+      division: String(item.division || "").trim(),
       department: String(item.department || "").trim(),
       use: item.use || "사용"
     };
@@ -1917,6 +1944,7 @@
         spec: item.spec || "",
         unit: item.unit,
         group: item.group,
+        division: String(item.division || "").trim(),
         department: String(item.department || "").trim(),
         use: next
       })
@@ -2301,6 +2329,7 @@
         return true;
       });
     }
+    if (state.module === "sales") return [];
     const visibleOrders = supplier
       ? data.orders.filter((order) => supplierOwns(order.vendor) && order.status !== "작성").map((order) => order.id)
       : [];
@@ -2369,8 +2398,9 @@
       cells[2].textContent = record.spec;
       cells[3].textContent = record.unit;
       cells[4].textContent = record.group;
-      cells[5].textContent = record.department || "";
-      cells[6].replaceChildren(stateNode(record.use));
+      cells[5].textContent = record.division || "";
+      cells[6].textContent = record.department || "";
+      cells[7].replaceChildren(stateNode(record.use));
     } else if (state.module === "vendors") {
       cells[0].textContent = record.code;
       cells[1].textContent = record.name;
@@ -2405,6 +2435,7 @@
     else if (record && state.module === "vendors") text = (record.code || "신규") + " 협력사";
     else if (record && state.module === "accounts") text = (record.username || "신규") + " 계정";
     else if (state.module === "audit") text = "변경 이력";
+    else if (state.module === "sales") text = "영업";
     tab.replaceChildren(el("span", {}, text));
   }
 

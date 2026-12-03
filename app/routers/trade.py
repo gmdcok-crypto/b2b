@@ -20,7 +20,7 @@ from app.services.uploads import attachment_path, save_price_attachment
 
 router = APIRouter(tags=["trade"])
 CODE_PATTERN = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)*$")
-ITEM_GROUPS = ("일반구매", "치공구")
+ITEM_GROUPS = ("일반구매", "치공구", "양산품")
 
 
 class ItemGroupBody(BaseModel):
@@ -34,6 +34,7 @@ class ItemBody(BaseModel):
     unit: str = ""
     group: str = ""
     department: str = ""
+    division: str = ""
     use: str = "사용"
 
 
@@ -164,6 +165,7 @@ def item_public(row: Item) -> dict[str, str]:
         "unit": row.unit,
         "group": row.group_name,
         "department": row.department or "",
+        "division": row.division or "",
         "use": row.use_status,
     }
 
@@ -328,11 +330,17 @@ def envelope(record: dict, audit: AuditLog) -> dict:
 
 def ensure_item_groups(db: Session) -> list[ItemGroup]:
     rows = list(db.scalars(select(ItemGroup).order_by(ItemGroup.sort_order.asc(), ItemGroup.id.asc())))
-    if rows:
-        return rows
-    for index, name in enumerate(ITEM_GROUPS, start=1):
-        db.add(ItemGroup(name=name, sort_order=index))
-    db.flush()
+    existing = {row.name for row in rows}
+    next_order = max((row.sort_order for row in rows), default=0)
+    changed = False
+    for name in ITEM_GROUPS:
+        if name in existing:
+            continue
+        next_order += 1
+        db.add(ItemGroup(name=name, sort_order=next_order))
+        changed = True
+    if changed:
+        db.flush()
     return list(db.scalars(select(ItemGroup).order_by(ItemGroup.sort_order.asc(), ItemGroup.id.asc())))
 
 
@@ -356,6 +364,7 @@ def apply_item(db: Session, row: Item, body: ItemBody, *, code: str | None) -> N
     row.unit = unit
     row.group_name = group
     row.department = body.department.strip()[:40]
+    row.division = body.division.strip()[:40]
     row.use_status = clean_use(body.use or "사용")
     if code is not None:
         row.code = code
