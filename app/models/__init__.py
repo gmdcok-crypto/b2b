@@ -2,11 +2,13 @@
 
 from app.models.buyer import BuyerAccount
 from app.models.catalog import AuditLog, Item, ItemGroup, Order, OrderLine, Price, PriceAttachment, PriceHistory
+from app.models.product import Company, Product
 from app.models.supplier import Supplier, SupplierAccount, SupplierInvite
 
 __all__ = [
     "AuditLog",
     "BuyerAccount",
+    "Company",
     "Item",
     "ItemGroup",
     "Order",
@@ -14,6 +16,7 @@ __all__ = [
     "Price",
     "PriceAttachment",
     "PriceHistory",
+    "Product",
     "Supplier",
     "SupplierAccount",
     "SupplierInvite",

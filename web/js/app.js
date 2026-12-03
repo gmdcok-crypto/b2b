@@ -1,10 +1,11 @@
 (function () {
   const supplier = isSupplierPortal();
-  const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [] };
-  const TITLES = { orders: "발주", prices: "단가", items: "품목", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업" };
+  const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [], products: [], companies: [] };
+  const TITLES = { orders: "발주", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업" };
   const ITEM_GROUPS = ["일반구매", "치공구", "양산품"];
   const ITEM_UNITS = ["EA", "M", "KG", "BOX"];
   let itemSeq = 1;
+  let productSeq = 1;
   let vendorSeq = 1;
   let orderSeq = 1;
   let noticeAction = null;
@@ -83,7 +84,7 @@
     state.module = name;
     state.message = "";
     state.sortKey = name === "orders" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : "code";
-    state.sortDir = name === "prices" || name === "items" || name === "vendors" || name === "accounts" ? "asc" : "desc";
+    state.sortDir = name === "prices" || name === "items" || name === "products" || name === "vendors" || name === "accounts" ? "asc" : "desc";
     if (!supplier && name === "prices" && pendingPriceRequests() > 0) {
       state.filters = { status: isBuyerApprover() ? "검토완료" : "승인대기" };
     } else {
@@ -194,6 +195,25 @@
         { label: "분류관리", run: openGroupManager },
         "|",
         { label: "인쇄", enable: () => !!item && !item.draft, run: printCurrent }
+      ];
+    }
+    if (state.module === "products") {
+      const product = selectedProduct();
+      const inUse = !product || product.use !== "중지";
+      return [
+        { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
+        "|",
+        { label: "신규", run: newProduct },
+        { label: "저장", enable: () => !!product, run: saveProduct },
+        "|",
+        {
+          label: inUse ? "사용중지" : "사용재개",
+          kind: inUse ? "danger" : "",
+          enable: () => product && !product.draft,
+          run: () => setProductUse(inUse ? "중지" : "사용")
+        },
+        "|",
+        { label: "인쇄", enable: () => !!product && !product.draft, run: printCurrent }
       ];
     }
     if (state.module === "vendors") {
@@ -360,20 +380,25 @@
       supplier ? Promise.resolve([]) : fetchList("/item-groups"),
       fetchList("/suppliers"),
       supplier || !isBuyerAdmin() ? Promise.resolve([]) : fetchList("/buyers"),
-      fetchList("/audit")
-    ]).then(([orders, prices, items, itemGroups, vendors, accounts, audit]) => {
+      fetchList("/audit"),
+      supplier ? Promise.resolve([]) : fetchList("/products"),
+      supplier ? Promise.resolve([]) : fetchList("/companies")
+    ]).then(([orders, prices, items, itemGroups, vendors, accounts, audit, products, companies]) => {
       if (supplier && !readAccessToken()) return;
       const drafts = {
         orders: data.orders.filter((row) => row.draft),
         prices: data.prices.filter((row) => row.draft),
         items: data.items.filter((row) => row.draft),
         vendors: data.vendors.filter((row) => row.draft),
-        accounts: data.accounts.filter((row) => row.draft)
+        accounts: data.accounts.filter((row) => row.draft),
+        products: data.products.filter((row) => row.draft)
       };
       data.orders = drafts.orders.concat(orders);
       data.prices = drafts.prices.concat(prices);
       data.items = drafts.items.concat(items);
       data.itemGroups = itemGroups;
+      data.products = drafts.products.concat(products);
+      data.companies = companies;
       let vendorRows = vendors.map((row) => Object.assign({ savedName: row.name }, row));
       if (supplier && state.supplierCode) {
         const code = String(state.supplierCode).toUpperCase();
@@ -496,13 +521,16 @@
     if (accountsNav) accountsNav.hidden = true;
     const salesNav = $("nav-sales");
     if (salesNav) salesNav.hidden = false;
+    const productsNav = $("nav-products");
+    if (productsNav) productsNav.hidden = false;
     const help = $("login-help");
     if (help) {
       help.replaceChildren(
         el("p", {}, "1. 관리자·담당·승인자 아이디로 로그인합니다. 계정은 DB에서 관리합니다."),
         el("p", {}, "2. 단가 변경요청은 협력사가 하고, 담당은 검토, 승인자는 결제 공문 첨부 후 최종승인·반려합니다."),
         el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다."),
-        el("p", {}, "4. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
+        el("p", {}, "4. 제품은 회사((주)지에스테크·(주)지엠에서모빌리티)별 생산품이며 BOM 기준으로 씁니다."),
+        el("p", {}, "5. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
       );
     }
   }
@@ -527,6 +555,8 @@
     if (accountsNav) accountsNav.hidden = true;
     const salesNav = $("nav-sales");
     if (salesNav) salesNav.hidden = true;
+    const productsNav = $("nav-products");
+    if (productsNav) productsNav.hidden = true;
     const loginTitle = document.querySelector("#login h1");
     if (loginTitle) loginTitle.textContent = "(주)지에스테크 협력사 포털";
     const userLabel = document.querySelector("#login-user-label span");
@@ -568,6 +598,13 @@
         field("사용", select("use", ["전체", "사용", "중지"], "전체")),
         field("분류", select("group", ["전체", ...itemGroupNames()], "전체")),
         field("검색", searchInput("q", "품목코드, 품목명, 규격"))
+      );
+    } else if (state.module === "products") {
+      const companyNames = data.companies.filter((row) => row.use !== "중지").map((row) => row.name);
+      box.append(
+        field("사용", select("use", ["전체", "사용", "중지"], "전체")),
+        field("회사", select("company", ["전체", ...companyNames], "전체")),
+        field("검색", searchInput("q", "제품코드, 제품명"))
       );
     } else if (state.module === "vendors") {
       box.append(
@@ -880,6 +917,15 @@
         { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) }
       ];
     }
+    if (state.module === "products") {
+      return [
+        { key: "code", label: "제품코드", width: "124px" },
+        { key: "name", label: "제품명" },
+        { key: "company", label: "회사", width: "160px" },
+        { key: "unit", label: "단위", width: "56px" },
+        { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) }
+      ];
+    }
     if (state.module === "vendors") {
       return [
         { key: "code", label: "협력사코드", width: "100px" },
@@ -952,6 +998,9 @@
       ];
     }
     if (state.module === "accounts") {
+      return [{ label: "안내", render: (row) => row.note }];
+    }
+    if (state.module === "products") {
       return [{ label: "안내", render: (row) => row.note }];
     }
     return [
@@ -1053,6 +1102,22 @@
       rows.push([{ label: "비밀번호", key: "password", edit: true, span: true }]);
       return rows;
     }
+    if (state.module === "products") {
+      const companies = data.companies.filter((row) => row.use !== "중지").map((row) => row.name);
+      if (record.company && !companies.includes(record.company)) companies.unshift(record.company);
+      const units = ITEM_UNITS.slice();
+      if (record.unit && !units.includes(record.unit)) units.unshift(record.unit);
+      return [
+        [
+          { label: "제품코드", key: "code", edit: !!record.draft },
+          { label: "사용", key: "use" },
+          { label: "단위", key: "unit", edit: true, options: units },
+          { label: "회사", key: "company", edit: true, options: companies }
+        ],
+        [{ label: "제품명", key: "name", edit: true, span: true }],
+        [{ label: "비고", key: "note", edit: true, span: true }]
+      ];
+    }
     const units = ITEM_UNITS.slice();
     const groups = itemGroupNames();
     if (record.unit && !units.includes(record.unit)) units.unshift(record.unit);
@@ -1079,8 +1144,12 @@
     return state.module === "prices" && !!selectedPrice()?.draft;
   }
 
+  function isDraftProductSelected() {
+    return state.module === "products" && !!selectedProduct()?.draft;
+  }
+
   function isDraftSelected() {
-    return isDraftOrderSelected() || isDraftPriceSelected();
+    return isDraftOrderSelected() || isDraftPriceSelected() || isDraftProductSelected();
   }
 
   function newPrice() {
@@ -1964,6 +2033,113 @@
       .catch((error) => toast(error.message || "사용 여부를 바꾸지 못했습니다."));
   }
 
+  function newProduct() {
+    const current = selectedProduct();
+    if (current && current.draft && !String(current.code || "").trim()) {
+      const input = $("composite").querySelector('[data-field="code"]');
+      if (input) input.focus();
+      return;
+    }
+    const defaultCompany = (data.companies.find((row) => row.code === "GST") || data.companies[0] || {}).name || "(주)지에스테크";
+    const product = {
+      tempId: "PNEW-" + productSeq++,
+      code: "",
+      name: "",
+      company: defaultCompany,
+      unit: "EA",
+      note: "",
+      use: "사용",
+      draft: true
+    };
+    data.products.unshift(product);
+    state.filters = {};
+    renderCriteria();
+    state.selectedId = product.tempId;
+    renderWorkspace();
+    toast("제품 등록을 열었습니다. 코드와 소속 회사를 입력한 뒤 저장하세요.");
+    const input = $("composite").querySelector('[data-field="code"]');
+    if (input) input.focus();
+  }
+
+  function saveProduct() {
+    const product = selectedProduct();
+    if (!product) return;
+    const code = normalizeItemCode(product.code);
+    if (!code) {
+      toast("제품코드를 입력하세요.");
+      return;
+    }
+    if (code.length > 20 || !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(code)) {
+      toast("제품코드는 영문 대문자, 숫자, 하이픈만 20자 이내로 입력하세요.");
+      return;
+    }
+    if (data.products.some((other) => other !== product && normalizeItemCode(other.code) === code)) {
+      toast("이미 있는 제품코드입니다.");
+      return;
+    }
+    const name = String(product.name || "").trim();
+    if (!name) {
+      toast("제품명을 입력하세요.");
+      return;
+    }
+    if (!product.company) {
+      toast("소속 회사를 선택하세요.");
+      return;
+    }
+    const creating = !!product.draft;
+    const payload = {
+      code: code,
+      name: name,
+      company: product.company,
+      unit: product.unit || "EA",
+      note: String(product.note || "").trim(),
+      use: product.use || "사용"
+    };
+    const path = creating ? "/products" : "/products/" + encodeURIComponent(product.code);
+    fetch(apiBase() + path, {
+      method: creating ? "POST" : "PATCH",
+      headers: authHeaders(true),
+      body: JSON.stringify(payload)
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "제품을 저장하지 못했습니다.");
+        applySaved(product, body);
+        toast(creating ? "제품을 등록했습니다." : "제품을 수정했습니다.");
+      })
+      .catch((error) => toast(error.message || "제품을 저장하지 못했습니다."));
+  }
+
+  function setProductUse(next) {
+    const product = selectedProduct();
+    if (!product || product.draft) return;
+    if (product.use === next) return;
+    fetch(apiBase() + "/products/" + encodeURIComponent(product.code), {
+      method: "PATCH",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        name: product.name,
+        company: product.company,
+        unit: product.unit || "EA",
+        note: product.note || "",
+        use: next
+      })
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "사용 여부를 바꾸지 못했습니다.");
+        applySaved(product, body);
+        const stillVisible = filtered().some((row) => row.code === product.code);
+        if (!stillVisible) {
+          state.selectedId = firstId(filtered());
+          paintList();
+          paintDetail();
+        }
+        toast(next === "중지" ? "사용 중지로 바꿨습니다." : "사용으로 바꿨습니다.");
+      })
+      .catch((error) => toast(error.message || "사용 여부를 바꾸지 못했습니다."));
+  }
+
   function orderNoPrefix(day) {
     return formatDate(day).slice(2).replace(/-/g, "");
   }
@@ -2312,6 +2488,14 @@
         return true;
       });
     }
+    if (state.module === "products") {
+      return data.products.filter((product) => {
+        if (filters.use && filters.use !== "전체" && product.use !== filters.use) return false;
+        if (filters.company && filters.company !== "전체" && product.company !== filters.company) return false;
+        if (filters.q && !(product.code + product.name + (product.company || "")).toLowerCase().includes(filters.q.toLowerCase())) return false;
+        return true;
+      });
+    }
     if (state.module === "vendors") {
       return data.vendors.filter((vendor) => {
         if (supplier && vendor.code !== supplierCompany().code) return false;
@@ -2401,6 +2585,12 @@
       cells[5].textContent = record.division || "";
       cells[6].textContent = record.department || "";
       cells[7].replaceChildren(stateNode(record.use));
+    } else if (state.module === "products") {
+      cells[0].textContent = record.code;
+      cells[1].textContent = record.name;
+      cells[2].textContent = record.company || "";
+      cells[3].textContent = record.unit || "EA";
+      cells[4].replaceChildren(stateNode(record.use));
     } else if (state.module === "vendors") {
       cells[0].textContent = record.code;
       cells[1].textContent = record.name;
@@ -2432,6 +2622,7 @@
     if (record && state.module === "orders") text = (record.id || "신규") + " 발주";
     else if (record && state.module === "prices") text = record.code + " 단가";
     else if (record && state.module === "items") text = (record.code || "신규") + " 품목";
+    else if (record && state.module === "products") text = (record.code || "신규") + " 제품";
     else if (record && state.module === "vendors") text = (record.code || "신규") + " 협력사";
     else if (record && state.module === "accounts") text = (record.username || "신규") + " 계정";
     else if (state.module === "audit") text = "변경 이력";
@@ -2447,6 +2638,7 @@
     if (record && state.module === "orders") left += "  ·  " + (record.id || "신규") + "  ·  공급가액 " + money(orderAmount(record));
     else if (record && state.module === "prices") left += "  ·  " + record.code + "  ·  " + money(record.price);
     else if (record && state.module === "items") left += "  ·  " + (record.code || "신규");
+    else if (record && state.module === "products") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.company || "");
     else if (record && state.module === "vendors") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.name || "");
     else if (record && state.module === "accounts") left += "  ·  " + (record.username || "신규") + "  ·  " + (record.role || "");
     const message = pending > 0
@@ -2873,6 +3065,7 @@
     if (state.module === "orders") return record.status === "작성";
     if (state.module === "prices") return !!record.draft;
     if (state.module === "items") return true;
+    if (state.module === "products") return true;
     if (state.module === "vendors") return true;
     if (state.module === "accounts") return true;
     return false;
@@ -2881,9 +3074,13 @@
     if (state.module === "orders") return selectedOrder();
     if (state.module === "prices") return selectedPrice();
     if (state.module === "items") return selectedItem();
+    if (state.module === "products") return selectedProduct();
     if (state.module === "vendors") return selectedVendor();
     if (state.module === "accounts") return selectedAccount();
     return null;
+  }
+  function selectedProduct() {
+    return data.products.find((product) => (product.draft ? product.tempId : product.code) === state.selectedId) || null;
   }
   function selectedAccount() {
     return data.accounts.find((account) => (account.draft ? account.tempId : account.username) === state.selectedId) || null;
@@ -3186,6 +3383,13 @@
   function lineRecords(record) {
     if (state.module === "orders") return record.lines;
     if (state.module === "prices") return record.history;
+    if (state.module === "products") {
+      return [{
+        note: record.draft
+          ? "신규 제품은 제품코드·제품명·소속 회사를 넣고 저장하세요. BOM 구성은 이후 영업 단계에서 연결합니다."
+          : "이 제품은 " + (record.company || "소속 회사") + " 생산품입니다. BOM 모품목으로 사용합니다."
+      }];
+    }
     if (state.module === "vendors") return data.prices.filter((price) => price.vendor === record.name && !price.draft);
     if (state.module === "accounts") {
       return [{
@@ -3203,6 +3407,7 @@
     if (state.module === "orders") return row.draft ? row.tempId : row.id;
     if (state.module === "prices") return row.id;
     if (state.module === "items") return row.draft ? row.tempId : row.code;
+    if (state.module === "products") return row.draft ? row.tempId : row.code;
     if (state.module === "vendors") return row.draft ? row.tempId : row.code;
     if (state.module === "accounts") return row.draft ? row.tempId : row.username;
     return row.at + row.target;
@@ -3214,13 +3419,13 @@
     return (order.id + order.vendor + order.lines.map((line) => line.code + line.name).join("")).toLowerCase();
   }
   function listCaption() {
-    return { orders: "발주 목록", prices: "계약 단가", items: "품목", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정" }[state.module];
+    return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정" }[state.module];
   }
   function detailCaption() {
-    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보" }[state.module];
+    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보" }[state.module];
   }
   function lineCaption() {
-    return { orders: "품목", prices: "단가 이력", items: "계약 단가", vendors: "계약 단가", accounts: "안내" }[state.module];
+    return { orders: "품목", prices: "단가 이력", items: "계약 단가", products: "안내", vendors: "계약 단가", accounts: "안내" }[state.module];
   }
   function apiBase() {
     const configured = window.SCM_CONFIG && window.SCM_CONFIG.apiBase;
