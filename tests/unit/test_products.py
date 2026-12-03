@@ -63,7 +63,7 @@ def test_companies_and_product_roundtrip(product_client: TestClient, auth_env: N
     assert companies.status_code == 200
     names = [row["name"] for row in companies.json()]
     assert "(주)지에스테크" in names
-    assert "(주)지엠에서모빌리티" in names
+    assert "지엠에스이모빌리티(주)" in names
 
     created = product_client.post(
         "/products",

@@ -1,11 +1,12 @@
 (function () {
   const supplier = isSupplierPortal();
-  const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [], products: [], companies: [], boms: {} };
+  const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [], products: [], companies: [], boms: {}, locations: [] };
   const TITLES = { orders: "발주", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업" };
   const ITEM_GROUPS = ["일반구매", "치공구", "양산품"];
   const ITEM_UNITS = ["EA", "M", "KG", "BOX"];
   let itemSeq = 1;
   let productSeq = 1;
+  let locationSeq = 1;
   let vendorSeq = 1;
   let orderSeq = 1;
   let noticeAction = null;
@@ -86,7 +87,7 @@
     state.message = "";
     if (name !== "products") state.productView = "info";
     state.sortKey = name === "orders" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : "code";
-    state.sortDir = name === "prices" || name === "items" || name === "products" || name === "vendors" || name === "accounts" ? "asc" : "desc";
+    state.sortDir = name === "prices" || name === "items" || name === "products" || name === "vendors" || name === "accounts" || name === "sales" ? "asc" : "desc";
     if (!supplier && name === "prices" && pendingPriceRequests() > 0) {
       state.filters = { status: isBuyerApprover() ? "검토완료" : "승인대기" };
     } else {
@@ -296,7 +297,29 @@
       ];
     }
     if (state.module === "sales") {
-      return [{ label: "조회", kind: "primary", run: () => toast("기본 자료 정립 후 영업 수주·BOM·발주를 진행합니다.") }];
+      const location = selectedLocation();
+      const inUse = !location || location.use !== "중지";
+      return [
+        { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
+        "|",
+        { label: "신규", run: newLocation },
+        { label: "저장", enable: () => !!location, run: saveLocation },
+        "|",
+        {
+          label: inUse ? "사용중지" : "사용재개",
+          kind: inUse ? "danger" : "",
+          enable: () => location && !location.draft,
+          run: () => setLocationUse(inUse ? "중지" : "사용")
+        },
+        {
+          label: "삭제",
+          kind: "danger",
+          enable: () => location && !location.draft,
+          run: deleteLocation
+        },
+        "|",
+        { label: "인쇄", enable: () => !!location && !location.draft, run: printCurrent }
+      ];
     }
     return [
       { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
@@ -413,8 +436,9 @@
       fetchList("/audit"),
       supplier ? Promise.resolve([]) : fetchList("/products"),
       supplier ? Promise.resolve([]) : fetchList("/companies"),
-      supplier ? Promise.resolve([]) : fetchList("/boms")
-    ]).then(([orders, prices, items, itemGroups, vendors, accounts, audit, products, companies, boms]) => {
+      supplier ? Promise.resolve([]) : fetchList("/boms"),
+      supplier ? Promise.resolve([]) : fetchList("/receiving-locations")
+    ]).then(([orders, prices, items, itemGroups, vendors, accounts, audit, products, companies, boms, locations]) => {
       if (supplier && !readAccessToken()) return;
       const drafts = {
         orders: data.orders.filter((row) => row.draft),
@@ -422,7 +446,8 @@
         items: data.items.filter((row) => row.draft),
         vendors: data.vendors.filter((row) => row.draft),
         accounts: data.accounts.filter((row) => row.draft),
-        products: data.products.filter((row) => row.draft)
+        products: data.products.filter((row) => row.draft),
+        locations: data.locations.filter((row) => row.draft)
       };
       data.orders = drafts.orders.concat(orders);
       data.prices = drafts.prices.concat(prices);
@@ -430,6 +455,7 @@
       data.itemGroups = itemGroups;
       data.products = drafts.products.concat(products);
       data.companies = companies;
+      data.locations = drafts.locations.concat(locations);
       data.boms = {};
       (boms || []).forEach((row) => {
         if (row && row.product) data.boms[row.product] = row;
@@ -564,8 +590,9 @@
         el("p", {}, "1. 관리자·담당·승인자 아이디로 로그인합니다. 계정은 DB에서 관리합니다."),
         el("p", {}, "2. 단가 변경요청은 협력사가 하고, 담당은 검토, 승인자는 결제 공문 첨부 후 최종승인·반려합니다."),
         el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다."),
-        el("p", {}, "4. 제품은 회사((주)지에스테크·(주)지엠에서모빌리티)별 생산품이며 BOM 기준으로 씁니다."),
-        el("p", {}, "5. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
+        el("p", {}, "4. 제품은 회사((주)지에스테크·지엠에스이모빌리티(주))별 생산품이며 BOM 기준으로 씁니다."),
+        el("p", {}, "5. 영업 탭의 입고처는 GM/GMS 발주 Location(Code·Address)을 관리합니다."),
+        el("p", {}, "6. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
       );
     }
   }
@@ -654,7 +681,12 @@
         field("검색", searchInput("q", "아이디, 이름"))
       );
     } else if (state.module === "sales") {
-      box.append(field("안내", el("span", { class: "tilde" }, "기본 자료 정립 후 진행")));
+      const companyNames = data.companies.filter((row) => row.use !== "중지").map((row) => row.name);
+      box.append(
+        field("사용", select("use", ["전체", "사용", "중지"], "전체")),
+        field("회사", select("company", ["전체", ...companyNames], "전체")),
+        field("검색", searchInput("q", "코드, 주소"))
+      );
     } else {
       box.append(
         field("작업", select("action", ["전체", "변경요청", "검토", "승인", "반려", "등록"], "전체")),
@@ -692,20 +724,6 @@
     if (state.module === "audit") {
       root.append(pane("audit-pane", "변경 이력", "audit-cap"));
       paintList();
-      paintTab();
-      return;
-    }
-    if (state.module === "sales") {
-      const sales = pane("audit-pane", "영업", "sales-cap");
-      root.append(sales);
-      const host = sales.querySelector(".grid-scroll");
-      if (host) {
-        host.replaceChildren(
-          el("div", { class: "empty" }, "계획: 바이어 PDF 수주 → 파트·수량·납기 반영 → BOM 자재소요 → 거래처별 발주. 기본 자료 정립 후 실행합니다.")
-        );
-      }
-      const meta = sales.querySelector(".cap-meta");
-      if (meta) meta.textContent = "계획";
       paintTab();
       return;
     }
@@ -976,6 +994,15 @@
         { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) }
       ];
     }
+    if (state.module === "sales") {
+      return [
+        { key: "code", label: "Code", width: "120px" },
+        { key: "address", label: "Address" },
+        { key: "company", label: "회사", width: "160px" },
+        { key: "loc_type", label: "유형", width: "90px" },
+        { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) }
+      ];
+    }
     if (state.module === "vendors") {
       return [
         { key: "code", label: "협력사코드", width: "100px" },
@@ -1067,6 +1094,9 @@
           }
         ];
       }
+      return [{ label: "안내", render: (row) => row.note }];
+    }
+    if (state.module === "sales") {
       return [{ label: "안내", render: (row) => row.note }];
     }
     return [
@@ -1184,6 +1214,20 @@
         [{ label: "비고", key: "note", edit: true, span: true }]
       ];
     }
+    if (state.module === "sales") {
+      const companies = data.companies.filter((row) => row.use !== "중지").map((row) => row.name);
+      if (record.company && !companies.includes(record.company)) companies.unshift(record.company);
+      return [
+        [
+          { label: "Code", key: "code", edit: !!record.draft },
+          { label: "사용", key: "use" },
+          { label: "유형", key: "loc_type", edit: true, options: ["Ship To", "Ship From", "Material Issuer", "Ordered By"] },
+          { label: "회사", key: "company", edit: true, options: companies }
+        ],
+        [{ label: "Address", key: "address", edit: true, span: true }],
+        [{ label: "비고", key: "note", edit: true, span: true }]
+      ];
+    }
     const units = ITEM_UNITS.slice();
     const groups = itemGroupNames();
     if (record.unit && !units.includes(record.unit)) units.unshift(record.unit);
@@ -1214,8 +1258,12 @@
     return state.module === "products" && !!selectedProduct()?.draft;
   }
 
+  function isDraftLocationSelected() {
+    return state.module === "sales" && !!selectedLocation()?.draft;
+  }
+
   function isDraftSelected() {
-    return isDraftOrderSelected() || isDraftPriceSelected() || isDraftProductSelected();
+    return isDraftOrderSelected() || isDraftPriceSelected() || isDraftProductSelected() || isDraftLocationSelected();
   }
 
   function newPrice() {
@@ -2690,7 +2738,14 @@
         return true;
       });
     }
-    if (state.module === "sales") return [];
+    if (state.module === "sales") {
+      return data.locations.filter((row) => {
+        if (filters.use && filters.use !== "전체" && row.use !== filters.use) return false;
+        if (filters.company && filters.company !== "전체" && row.company !== filters.company) return false;
+        if (filters.q && !(row.code + row.address + (row.company || "")).toLowerCase().includes(filters.q.toLowerCase())) return false;
+        return true;
+      });
+    }
     const visibleOrders = supplier
       ? data.orders.filter((order) => supplierOwns(order.vendor) && order.status !== "작성").map((order) => order.id)
       : [];
@@ -2769,6 +2824,12 @@
       cells[3].textContent = record.unit || "EA";
       cells[4].textContent = String(productBomLines(record).filter((line) => line.code).length || record.bomLines || 0);
       cells[5].replaceChildren(stateNode(record.use));
+    } else if (state.module === "sales") {
+      cells[0].textContent = record.code || "";
+      cells[1].textContent = record.address || "";
+      cells[2].textContent = record.company || "";
+      cells[3].textContent = record.loc_type || "Ship To";
+      cells[4].replaceChildren(stateNode(record.use));
     } else if (state.module === "vendors") {
       cells[0].textContent = record.code;
       cells[1].textContent = record.name;
@@ -2805,7 +2866,8 @@
     } else if (record && state.module === "vendors") text = (record.code || "신규") + " 협력사";
     else if (record && state.module === "accounts") text = (record.username || "신규") + " 계정";
     else if (state.module === "audit") text = "변경 이력";
-    else if (state.module === "sales") text = "영업";
+    else if (record && state.module === "sales") text = (record.code || "신규") + " 입고처";
+    else if (state.module === "sales") text = "입고처";
     tab.replaceChildren(el("span", {}, text));
   }
 
@@ -2818,6 +2880,7 @@
     else if (record && state.module === "prices") left += "  ·  " + record.code + "  ·  " + money(record.price);
     else if (record && state.module === "items") left += "  ·  " + (record.code || "신규");
     else if (record && state.module === "products") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.company || "");
+    else if (record && state.module === "sales") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.address || "");
     else if (record && state.module === "vendors") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.name || "");
     else if (record && state.module === "accounts") left += "  ·  " + (record.username || "신규") + "  ·  " + (record.role || "");
     const message = pending > 0
@@ -3245,6 +3308,7 @@
     if (state.module === "prices") return !!record.draft;
     if (state.module === "items") return true;
     if (state.module === "products") return true;
+    if (state.module === "sales") return true;
     if (state.module === "vendors") return true;
     if (state.module === "accounts") return true;
     return false;
@@ -3254,12 +3318,135 @@
     if (state.module === "prices") return selectedPrice();
     if (state.module === "items") return selectedItem();
     if (state.module === "products") return selectedProduct();
+    if (state.module === "sales") return selectedLocation();
     if (state.module === "vendors") return selectedVendor();
     if (state.module === "accounts") return selectedAccount();
     return null;
   }
   function selectedProduct() {
     return data.products.find((product) => (product.draft ? product.tempId : product.code) === state.selectedId) || null;
+  }
+  function selectedLocation() {
+    return data.locations.find((row) => (row.draft ? row.tempId : row.code) === state.selectedId) || null;
+  }
+
+  function newLocation() {
+    const current = selectedLocation();
+    if (current && current.draft && !String(current.code || "").trim()) {
+      const input = $("composite").querySelector('[data-field="code"]');
+      if (input) input.focus();
+      return;
+    }
+    const defaultCompany = (data.companies.find((row) => row.code === "GMS") || data.companies[0] || {}).name || "지엠에스이모빌리티(주)";
+    const location = {
+      tempId: "LNEW-" + locationSeq++,
+      code: "",
+      address: "",
+      company: defaultCompany,
+      loc_type: "Ship To",
+      note: "",
+      use: "사용",
+      draft: true
+    };
+    data.locations.unshift(location);
+    state.filters = {};
+    renderCriteria();
+    state.selectedId = location.tempId;
+    renderWorkspace();
+    toast("입고처 등록을 열었습니다. Code와 Address를 입력하세요.");
+    const input = $("composite").querySelector('[data-field="code"]');
+    if (input) input.focus();
+  }
+
+  function saveLocation() {
+    const location = selectedLocation();
+    if (!location) return;
+    const code = String(location.code || "").trim().toUpperCase();
+    if (!code) {
+      toast("Code를 입력하세요.");
+      return;
+    }
+    if (code.length > 40) {
+      toast("Code는 40자 이내로 입력하세요.");
+      return;
+    }
+    if (data.locations.some((other) => other !== location && String(other.code || "").toUpperCase() === code)) {
+      toast("이미 있는 입고처 코드입니다.");
+      return;
+    }
+    const address = String(location.address || "").trim();
+    if (!address) {
+      toast("Address를 입력하세요.");
+      return;
+    }
+    const creating = !!location.draft;
+    const payload = {
+      code: code,
+      address: address,
+      company: location.company || "GMS",
+      loc_type: location.loc_type || "Ship To",
+      note: String(location.note || "").trim(),
+      use: location.use || "사용"
+    };
+    const path = creating ? "/receiving-locations" : "/receiving-locations/" + encodeURIComponent(location.code);
+    fetch(apiBase() + path, {
+      method: creating ? "POST" : "PATCH",
+      headers: authHeaders(true),
+      body: JSON.stringify(payload)
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "입고처를 저장하지 못했습니다.");
+        applySaved(location, body);
+        toast(creating ? "입고처를 등록했습니다." : "입고처를 수정했습니다.");
+      })
+      .catch((error) => toast(error.message || "입고처를 저장하지 못했습니다."));
+  }
+
+  function setLocationUse(next) {
+    const location = selectedLocation();
+    if (!location || location.draft) return;
+    if (location.use === next) return;
+    fetch(apiBase() + "/receiving-locations/" + encodeURIComponent(location.code), {
+      method: "PATCH",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        code: location.code,
+        address: location.address,
+        company: location.company || "GMS",
+        loc_type: location.loc_type || "Ship To",
+        note: location.note || "",
+        use: next
+      })
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "사용 여부를 바꾸지 못했습니다.");
+        applySaved(location, body);
+        toast(next === "중지" ? "사용 중지로 바꿨습니다." : "사용으로 바꿨습니다.");
+      })
+      .catch((error) => toast(error.message || "사용 여부를 바꾸지 못했습니다."));
+  }
+
+  function deleteLocation() {
+    const location = selectedLocation();
+    if (!location || location.draft) return;
+    confirmNotice("입고처 " + location.code + " 를 삭제할까요?", () => {
+      fetch(apiBase() + "/receiving-locations/" + encodeURIComponent(location.code), {
+        method: "DELETE",
+        headers: authHeaders(false)
+      })
+        .then(async (response) => {
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.message || "입고처를 삭제하지 못했습니다.");
+          data.locations = data.locations.filter((row) => row !== location);
+          if (body.audit) data.audit.unshift(body.audit);
+          state.selectedId = firstId(filtered());
+          renderWorkspace();
+          toast("입고처를 삭제했습니다.");
+        })
+        .catch((error) => toast(error.message || "입고처를 삭제하지 못했습니다."));
+    }, "삭제");
   }
   function selectedAccount() {
     return data.accounts.find((account) => (account.draft ? account.tempId : account.username) === state.selectedId) || null;
@@ -3570,6 +3757,13 @@
           : "이 제품은 " + (record.company || "소속 회사") + " 생산품입니다. BOM 버튼으로 자재·소요량을 관리합니다."
       }];
     }
+    if (state.module === "sales") {
+      return [{
+        note: record.draft
+          ? "GM/GMS 발주서 Location의 Code·Address를 등록합니다."
+          : "입고처 " + (record.code || "") + " / " + (record.address || "")
+      }];
+    }
     if (state.module === "vendors") return data.prices.filter((price) => price.vendor === record.name && !price.draft);
     if (state.module === "accounts") {
       return [{
@@ -3588,6 +3782,7 @@
     if (state.module === "prices") return row.id;
     if (state.module === "items") return row.draft ? row.tempId : row.code;
     if (state.module === "products") return row.draft ? row.tempId : row.code;
+    if (state.module === "sales") return row.draft ? row.tempId : row.code;
     if (state.module === "vendors") return row.draft ? row.tempId : row.code;
     if (state.module === "accounts") return row.draft ? row.tempId : row.username;
     return row.at + row.target;
@@ -3599,14 +3794,14 @@
     return (order.id + order.vendor + order.lines.map((line) => line.code + line.name).join("")).toLowerCase();
   }
   function listCaption() {
-    return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정" }[state.module];
+    return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", sales: "입고처", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정" }[state.module];
   }
   function detailCaption() {
-    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보" }[state.module];
+    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", sales: "입고처 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보" }[state.module];
   }
   function lineCaption() {
     if (state.module === "products" && state.productView === "bom") return "BOM 자재";
-    return { orders: "품목", prices: "단가 이력", items: "계약 단가", products: "안내", vendors: "계약 단가", accounts: "안내" }[state.module];
+    return { orders: "품목", prices: "단가 이력", items: "계약 단가", products: "안내", sales: "안내", vendors: "계약 단가", accounts: "안내" }[state.module];
   }
   function apiBase() {
     const configured = window.SCM_CONFIG && window.SCM_CONFIG.apiBase;

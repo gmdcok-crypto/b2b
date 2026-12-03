@@ -96,14 +96,17 @@ def find_product(db: Session, code: str) -> Product:
 
 def ensure_companies(db: Session) -> list[Company]:
     rows = list(db.scalars(select(Company).order_by(Company.id.asc())))
-    seeds = (("GST", "(주)지에스테크"), ("GMS", "(주)지엠에서모빌리티"))
-    existing = {row.code for row in rows}
+    seeds = (("GST", "(주)지에스테크"), ("GMS", "지엠에스이모빌리티(주)"))
+    by_code = {row.code: row for row in rows}
     changed = False
     for code, name in seeds:
-        if code in existing:
-            continue
-        db.add(Company(code=code, name=name, use_status="사용"))
-        changed = True
+        row = by_code.get(code)
+        if row is None:
+            db.add(Company(code=code, name=name, use_status="사용"))
+            changed = True
+        elif row.name != name:
+            row.name = name
+            changed = True
     if changed:
         db.flush()
         db.commit()
