@@ -76,3 +76,20 @@ def test_companies_and_product_roundtrip(product_client: TestClient, auth_env: N
 
     listed = product_client.get("/products", headers=headers)
     assert any(row["code"] == "96518396" for row in listed.json())
+
+    assert product_client.post(
+        "/items",
+        headers=headers,
+        json={"code": "86518396", "name": "BRACKET ASM-RAD", "unit": "EA", "group": "양산품"},
+    ).status_code == 201
+    bom = product_client.put(
+        "/products/96518396/bom",
+        headers=headers,
+        json={"note": "test", "lines": [{"code": "86518396", "qty_per": 1}]},
+    )
+    assert bom.status_code == 200
+    assert bom.json()["record"]["lines"][0]["code"] == "86518396"
+    assert bom.json()["record"]["lines"][0]["qty_per"] == 1
+    got = product_client.get("/products/96518396/bom", headers=headers)
+    assert got.status_code == 200
+    assert len(got.json()["lines"]) == 1

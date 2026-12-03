@@ -1,4 +1,4 @@
-const CACHE = "scm-shell-v48";
+const CACHE = "scm-shell-v49";
 const SHELL = ["/", "/css/app.css", "/js/app.js", "/config.js", "/manifest.webmanifest", "/manifest-supplier.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
