@@ -224,6 +224,11 @@
           enable: () => !!product && (!onBom || !product.draft),
           run: () => (onBom ? saveProductBom() : saveProduct())
         },
+        {
+          label: "행추가",
+          enable: () => onBom && product && !product.draft,
+          run: addProductBomLine
+        },
         "|",
         {
           label: inUse ? "사용중지" : "사용재개",
@@ -2202,6 +2207,16 @@
     renderStatus();
   }
 
+  function addProductBomLine() {
+    const product = selectedProduct();
+    if (!product || product.draft || state.productView !== "bom") return;
+    productBomLines(product).push({ code: "", name: "", unit: "EA", qty_per: 1, note: "" });
+    paintDetail();
+    renderCommand();
+    const input = $("composite").querySelector('.detail-pane .line-scroll input[data-key="code"]:last-of-type');
+    if (input) input.focus();
+  }
+
   function saveProductBom() {
     const product = selectedProduct();
     if (!product || product.draft) {
@@ -3548,16 +3563,7 @@
     if (state.module === "orders") return record.lines;
     if (state.module === "prices") return record.history;
     if (state.module === "products") {
-      if (state.productView === "bom") {
-        const lines = productBomLines(record);
-        if (!record.draft) {
-          const last = lines[lines.length - 1];
-          if (!lines.length || (last && (last.code || Number(last.qty_per) > 0))) {
-            lines.push({ code: "", name: "", unit: "EA", qty_per: 0, note: "" });
-          }
-        }
-        return lines;
-      }
+      if (state.productView === "bom") return productBomLines(record);
       return [{
         note: record.draft
           ? "신규 제품은 제품코드·제품명·소속 회사를 넣고 저장하세요. 저장 후 BOM 탭에서 자재를 구성합니다."
