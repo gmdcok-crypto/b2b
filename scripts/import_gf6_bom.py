@@ -1,9 +1,11 @@
-r"""GF6판매 시트의 제품열·소요량으로 BOM을 등록한다.
+r"""판매 시트의 제품열·소요량으로 BOM을 등록한다.
 
 제품명 행 아래 제품코드 열, 그 왼쪽 '소요' 열의 값이 자재(P/NO) 소요량이다.
+기본 시트 GF6판매. GMS는 --sheet BEV3판매.
 
 사용 예:
-  python scripts/import_gf6_bom.py "d:\gstec_project\2026년 10월_업체별 마감_지에스테크.xlsx" --dry-run
+  python scripts/import_gf6_bom.py "d:\gstec_project\...지에스테크.xlsx" --dry-run
+  python scripts/import_gf6_bom.py "...지엠에스....xlsx" --sheet BEV3판매
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from app.models.catalog import Item  # noqa: E402
 from app.models.product import Bom, BomLine, Product  # noqa: E402
 from scripts.import_excel_catalog import read_workbook  # noqa: E402
 
-SHEET_NAME = "GF6판매"
+DEFAULT_SHEET = "GF6판매"
 CODE_PATTERN = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)*$")
 
 
@@ -40,20 +42,17 @@ def parse_qty(raw: object) -> float:
         return 0.0
 
 
-def parse_gf6_boms(sheets: dict[str, list[dict[int, str]]]) -> list[dict]:
-    rows = sheets.get(SHEET_NAME) or []
+def parse_sheet_boms(sheets: dict[str, list[dict[int, str]]], sheet_name: str) -> list[dict]:
+    rows = sheets.get(sheet_name) or []
     header_idx = None
     for index, row in enumerate(rows):
         if (row.get(1) or "").strip() == "No." and "P/NO" in (row.get(3) or ""):
             header_idx = index
             break
     if header_idx is None or header_idx < 2:
-        raise SystemExit("GF6판매 제품/헤더 행을 찾지 못했습니다.")
+        raise SystemExit(f"{sheet_name} 제품/헤더 행을 찾지 못했습니다.")
     names = rows[header_idx - 2]
     codes = rows[header_idx - 1]
-    labels = rows[header_idx + 1] if header_idx + 1 < len(rows) else {}
-    # row after header often has 소요 labels; also check header_idx+1 from earlier analysis was row 6 = header+1
-    # Actually 소요 is on rows[header_idx+1] which is index 6 when header is 5.
     label_row = rows[header_idx + 1] if header_idx + 1 < len(rows) else {}
 
     products: list[tuple[int, str, str, int]] = []
@@ -77,7 +76,6 @@ def parse_gf6_boms(sheets: dict[str, list[dict[int, str]]]) -> list[dict]:
         lines: list[dict] = []
         seen: set[str] = set()
         for row in rows[header_idx + 2 :]:
-            # material data starts after 소요 label row
             part = (row.get(3) or "").strip().upper()
             if not part or not CODE_PATTERN.fullmatch(part[:20]):
                 continue
@@ -98,8 +96,15 @@ def parse_gf6_boms(sheets: dict[str, list[dict[int, str]]]) -> list[dict]:
     return boms
 
 
-def import_boms(path: Path, db_url: str, *, dry_run: bool) -> dict[str, int]:
-    records = parse_gf6_boms(read_workbook(path))
+def import_boms(
+    path: Path,
+    db_url: str,
+    *,
+    sheet_name: str,
+    note: str,
+    dry_run: bool,
+) -> dict[str, int]:
+    records = parse_sheet_boms(read_workbook(path), sheet_name)
     stats = {
         "products": len(records),
         "boms_created": 0,
@@ -128,14 +133,14 @@ def import_boms(path: Path, db_url: str, *, dry_run: bool) -> dict[str, int]:
                 continue
             bom = existing_boms.get(product.id)
             if bom is None:
-                bom = Bom(product_id=product.id, note="GF6판매 소요")
+                bom = Bom(product_id=product.id, note=note)
                 db.add(bom)
                 db.flush()
                 existing_boms[product.id] = bom
                 stats["boms_created"] += 1
             else:
                 db.execute(delete(BomLine).where(BomLine.bom_id == bom.id))
-                bom.note = "GF6판매 소요"
+                bom.note = note
                 stats["boms_updated"] += 1
             new_lines: list[dict] = []
             number = 1
@@ -162,15 +167,24 @@ def import_boms(path: Path, db_url: str, *, dry_run: bool) -> dict[str, int]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="GF6판매 BOM 일괄 등록")
+    parser = argparse.ArgumentParser(description="판매 시트 BOM 일괄 등록")
     parser.add_argument("excel", type=Path)
     parser.add_argument("--db-url", default="")
+    parser.add_argument("--sheet", default=DEFAULT_SHEET, help="시트명 (기본 GF6판매)")
+    parser.add_argument("--note", default="", help="BOM note (기본: 시트명 소요)")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     db_url = args.db_url or get_settings().resolved_database_url()
     if not args.dry_run and not db_url:
         raise SystemExit("DATABASE_URL이 없습니다.")
-    stats = import_boms(args.excel, db_url, dry_run=args.dry_run)
+    note = args.note or f"{args.sheet} 소요"
+    stats = import_boms(
+        args.excel,
+        db_url,
+        sheet_name=args.sheet,
+        note=note,
+        dry_run=args.dry_run,
+    )
     print("완료:" if not args.dry_run else "사전 확인(--dry-run):", stats)
 
 
