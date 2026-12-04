@@ -76,3 +76,7 @@
 - 협력사별 단가가 표준코드에 정상 연결됐는가?
 - 신규 품목 생성 시 `PR-` 일련번호와 공정구분이 함께 기록됐는가?
 
+## 관련 문서
+- 주간 EDI PDF 스케줄/변경이력: `docs/sales-edi-schedule.md`
+- 정책 결정(REQ-013): `docs/policy-decisions.md`
+
