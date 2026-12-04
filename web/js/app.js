@@ -16,7 +16,7 @@
     selectedId: "",
     sortKey: "date",
     sortDir: "desc",
-    split: 42,
+    split: 58,
     message: "",
     supplierCode: "",
     buyerRole: "",
@@ -3070,7 +3070,7 @@
       const move = (ev) => {
         const rect = parent.getBoundingClientRect();
         const percent = ((ev.clientX - rect.left) / rect.width) * 100;
-        state.split = Math.max(28, Math.min(62, percent));
+        state.split = Math.max(36, Math.min(72, percent));
         list.style.flexBasis = state.split + "%";
       };
       const stop = () => {

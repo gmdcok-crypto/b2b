@@ -341,7 +341,7 @@ html.boot .app { visibility: hidden; }
   display: flex;
   flex-direction: column;
 }
-.list-pane { flex: 0 0 42%; }
+.list-pane { flex: 0 0 58%; }
 .detail-pane { flex: 1 1 auto; overflow: visible; }
 .audit-pane { flex: 1 1 auto; }
 .splitter {
