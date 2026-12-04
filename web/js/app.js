@@ -1,12 +1,13 @@
 (function () {
   const supplier = isSupplierPortal();
-  const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [], products: [], companies: [], boms: {}, locations: [] };
+  const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [], products: [], companies: [], boms: {}, locations: [], projects: [] };
   const TITLES = { orders: "발주", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업" };
   const ITEM_GROUPS = ["일반구매", "치공구", "양산품"];
   const ITEM_UNITS = ["EA", "M", "KG", "BOX"];
   let itemSeq = 1;
   let productSeq = 1;
   let locationSeq = 1;
+  let projectSeq = 1;
   let vendorSeq = 1;
   let orderSeq = 1;
   let noticeAction = null;
@@ -25,7 +26,8 @@
     api: "API 확인 중",
     timer: 0,
     filters: {},
-    productView: "info"
+    productView: "info",
+    salesView: "locations"
   };
 
   const $ = (id) => document.getElementById(id);
@@ -86,6 +88,7 @@
     state.module = name;
     state.message = "";
     if (name !== "products") state.productView = "info";
+    if (name !== "sales") state.salesView = "locations";
     state.sortKey = name === "orders" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : "code";
     state.sortDir = name === "prices" || name === "items" || name === "products" || name === "vendors" || name === "accounts" || name === "sales" ? "asc" : "desc";
     if (!supplier && name === "prices" && pendingPriceRequests() > 0) {
@@ -297,28 +300,44 @@
       ];
     }
     if (state.module === "sales") {
-      const location = selectedLocation();
-      const inUse = !location || location.use !== "중지";
+      const onProjects = state.salesView === "projects";
+      const record = onProjects ? selectedProject() : selectedLocation();
+      const inUse = !record || record.use !== "중지";
       return [
         { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
         "|",
-        { label: "신규", run: newLocation },
-        { label: "저장", enable: () => !!location, run: saveLocation },
+        {
+          label: "입고처",
+          kind: onProjects ? "" : "primary",
+          run: () => setSalesView("locations")
+        },
+        {
+          label: "프로젝트",
+          kind: onProjects ? "primary" : "",
+          run: () => setSalesView("projects")
+        },
+        "|",
+        { label: "신규", run: () => (onProjects ? newProject() : newLocation()) },
+        {
+          label: "저장",
+          enable: () => !!record,
+          run: () => (onProjects ? saveProject() : saveLocation())
+        },
         "|",
         {
           label: inUse ? "사용중지" : "사용재개",
           kind: inUse ? "danger" : "",
-          enable: () => location && !location.draft,
-          run: () => setLocationUse(inUse ? "중지" : "사용")
+          enable: () => record && !record.draft,
+          run: () => (onProjects ? setProjectUse(inUse ? "중지" : "사용") : setLocationUse(inUse ? "중지" : "사용"))
         },
         {
           label: "삭제",
           kind: "danger",
-          enable: () => location && !location.draft,
-          run: deleteLocation
+          enable: () => record && !record.draft,
+          run: () => (onProjects ? deleteProject() : deleteLocation())
         },
         "|",
-        { label: "인쇄", enable: () => !!location && !location.draft, run: printCurrent }
+        { label: "인쇄", enable: () => !!record && !record.draft, run: printCurrent }
       ];
     }
     return [
@@ -437,8 +456,9 @@
       supplier ? Promise.resolve([]) : fetchList("/products"),
       supplier ? Promise.resolve([]) : fetchList("/companies"),
       supplier ? Promise.resolve([]) : fetchList("/boms"),
-      supplier ? Promise.resolve([]) : fetchList("/receiving-locations")
-    ]).then(([orders, prices, items, itemGroups, vendors, accounts, audit, products, companies, boms, locations]) => {
+      supplier ? Promise.resolve([]) : fetchList("/receiving-locations"),
+      supplier ? Promise.resolve([]) : fetchList("/sales-projects")
+    ]).then(([orders, prices, items, itemGroups, vendors, accounts, audit, products, companies, boms, locations, projects]) => {
       if (supplier && !readAccessToken()) return;
       const drafts = {
         orders: data.orders.filter((row) => row.draft),
@@ -447,7 +467,8 @@
         vendors: data.vendors.filter((row) => row.draft),
         accounts: data.accounts.filter((row) => row.draft),
         products: data.products.filter((row) => row.draft),
-        locations: data.locations.filter((row) => row.draft)
+        locations: data.locations.filter((row) => row.draft),
+        projects: data.projects.filter((row) => row.draft)
       };
       data.orders = drafts.orders.concat(orders);
       data.prices = drafts.prices.concat(prices);
@@ -456,6 +477,7 @@
       data.products = drafts.products.concat(products);
       data.companies = companies;
       data.locations = drafts.locations.concat(locations);
+      data.projects = drafts.projects.concat(projects || []);
       data.boms = {};
       (boms || []).forEach((row) => {
         if (row && row.product) data.boms[row.product] = row;
@@ -591,7 +613,7 @@
         el("p", {}, "2. 단가 변경요청은 협력사가 하고, 담당은 검토, 승인자는 결제 공문 첨부 후 최종승인·반려합니다."),
         el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다."),
         el("p", {}, "4. 제품은 회사((주)지에스테크·지엠에스이모빌리티(주))별 생산품이며 BOM 기준으로 씁니다."),
-        el("p", {}, "5. 영업 탭의 입고처는 GM/GMS 발주 Location(Code·Address)을 관리합니다."),
+        el("p", {}, "5. 영업 탭에서 입고처(Location)와 프로젝트(해외출하 스케줄 프로젝트명)를 관리합니다."),
         el("p", {}, "6. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
       );
     }
@@ -682,10 +704,11 @@
       );
     } else if (state.module === "sales") {
       const companyNames = data.companies.filter((row) => row.use !== "중지").map((row) => row.name);
+      const onProjects = state.salesView === "projects";
       box.append(
         field("사용", select("use", ["전체", "사용", "중지"], "전체")),
         field("회사", select("company", ["전체", ...companyNames], "전체")),
-        field("검색", searchInput("q", "코드, 주소"))
+        field("검색", searchInput("q", onProjects ? "코드, 프로젝트명" : "코드, 주소"))
       );
     } else {
       box.append(
@@ -996,6 +1019,14 @@
       ];
     }
     if (state.module === "sales") {
+      if (state.salesView === "projects") {
+        return [
+          { key: "code", label: "코드", width: "100px" },
+          { key: "name", label: "프로젝트명" },
+          { key: "company", label: "회사", width: "160px" },
+          { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) }
+        ];
+      }
       return [
         { key: "code", label: "Code", width: "120px" },
         { key: "address", label: "Address" },
@@ -1219,6 +1250,17 @@
     if (state.module === "sales") {
       const companies = data.companies.filter((row) => row.use !== "중지").map((row) => row.name);
       if (record.company && !companies.includes(record.company)) companies.unshift(record.company);
+      if (state.salesView === "projects") {
+        return [
+          [
+            { label: "코드", key: "code", edit: !!record.draft },
+            { label: "사용", key: "use" },
+            { label: "회사", key: "company", edit: true, options: companies }
+          ],
+          [{ label: "프로젝트명", key: "name", edit: true, span: true }],
+          [{ label: "비고", key: "note", edit: true, span: true }]
+        ];
+      }
       return [
         [
           { label: "Code", key: "code", edit: !!record.draft },
@@ -1261,7 +1303,7 @@
   }
 
   function isDraftLocationSelected() {
-    return state.module === "sales" && !!selectedLocation()?.draft;
+    return state.module === "sales" && !!(state.salesView === "projects" ? selectedProject()?.draft : selectedLocation()?.draft);
   }
 
   function isDraftSelected() {
@@ -2744,10 +2786,14 @@
       });
     }
     if (state.module === "sales") {
-      return data.locations.filter((row) => {
+      const rows = state.salesView === "projects" ? data.projects : data.locations;
+      return rows.filter((row) => {
         if (filters.use && filters.use !== "전체" && row.use !== filters.use) return false;
         if (filters.company && filters.company !== "전체" && row.company !== filters.company) return false;
-        if (filters.q && !(row.code + row.address + (row.company || "")).toLowerCase().includes(filters.q.toLowerCase())) return false;
+        const hay = state.salesView === "projects"
+          ? row.code + (row.name || "") + (row.company || "")
+          : row.code + (row.address || "") + (row.company || "");
+        if (filters.q && !hay.toLowerCase().includes(filters.q.toLowerCase())) return false;
         return true;
       });
     }
@@ -2831,11 +2877,18 @@
       cells[5].textContent = String(productBomLines(record).filter((line) => line.code).length || record.bomLines || 0);
       cells[6].replaceChildren(stateNode(record.use));
     } else if (state.module === "sales") {
-      cells[0].textContent = record.code || "";
-      cells[1].textContent = record.address || "";
-      cells[2].textContent = record.company || "";
-      cells[3].textContent = record.loc_type || "Ship To";
-      cells[4].replaceChildren(stateNode(record.use));
+      if (state.salesView === "projects") {
+        cells[0].textContent = record.code || "";
+        cells[1].textContent = record.name || "";
+        cells[2].textContent = record.company || "";
+        cells[3].replaceChildren(stateNode(record.use));
+      } else {
+        cells[0].textContent = record.code || "";
+        cells[1].textContent = record.address || "";
+        cells[2].textContent = record.company || "";
+        cells[3].textContent = record.loc_type || "Ship To";
+        cells[4].replaceChildren(stateNode(record.use));
+      }
     } else if (state.module === "vendors") {
       cells[0].textContent = record.code;
       cells[1].textContent = record.name;
@@ -2872,8 +2925,8 @@
     } else if (record && state.module === "vendors") text = (record.code || "신규") + " 협력사";
     else if (record && state.module === "accounts") text = (record.username || "신규") + " 계정";
     else if (state.module === "audit") text = "변경 이력";
-    else if (record && state.module === "sales") text = (record.code || "신규") + " 입고처";
-    else if (state.module === "sales") text = "입고처";
+    else if (record && state.module === "sales") text = (record.code || "신규") + (state.salesView === "projects" ? " 프로젝트" : " 입고처");
+    else if (state.module === "sales") text = state.salesView === "projects" ? "프로젝트" : "입고처";
     tab.replaceChildren(el("span", {}, text));
   }
 
@@ -2886,7 +2939,7 @@
     else if (record && state.module === "prices") left += "  ·  " + record.code + "  ·  " + money(record.price);
     else if (record && state.module === "items") left += "  ·  " + (record.code || "신규");
     else if (record && state.module === "products") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.company || "");
-    else if (record && state.module === "sales") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.address || "");
+    else if (record && state.module === "sales") left += "  ·  " + (record.code || "신규") + "  ·  " + ((state.salesView === "projects" ? record.name : record.address) || "");
     else if (record && state.module === "vendors") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.name || "");
     else if (record && state.module === "accounts") left += "  ·  " + (record.username || "신규") + "  ·  " + (record.role || "");
     const message = pending > 0
@@ -3324,7 +3377,7 @@
     if (state.module === "prices") return selectedPrice();
     if (state.module === "items") return selectedItem();
     if (state.module === "products") return selectedProduct();
-    if (state.module === "sales") return selectedLocation();
+    if (state.module === "sales") return state.salesView === "projects" ? selectedProject() : selectedLocation();
     if (state.module === "vendors") return selectedVendor();
     if (state.module === "accounts") return selectedAccount();
     return null;
@@ -3334,6 +3387,17 @@
   }
   function selectedLocation() {
     return data.locations.find((row) => (row.draft ? row.tempId : row.code) === state.selectedId) || null;
+  }
+  function selectedProject() {
+    return data.projects.find((row) => (row.draft ? row.tempId : row.code) === state.selectedId) || null;
+  }
+
+  function setSalesView(view) {
+    state.salesView = view === "projects" ? "projects" : "locations";
+    state.filters = {};
+    renderCriteria();
+    state.selectedId = firstId(filtered());
+    renderWorkspace();
   }
 
   function newLocation() {
@@ -3452,6 +3516,119 @@
           toast("입고처를 삭제했습니다.");
         })
         .catch((error) => toast(error.message || "입고처를 삭제하지 못했습니다."));
+    }, "삭제");
+  }
+
+  function newProject() {
+    const current = selectedProject();
+    if (current && current.draft && !String(current.name || "").trim()) {
+      const input = $("composite").querySelector('[data-field="name"]');
+      if (input) input.focus();
+      return;
+    }
+    const defaultCompany = (data.companies.find((row) => row.code === "GMS") || data.companies[0] || {}).name || "지엠에스이모빌리티(주)";
+    const project = {
+      tempId: "PJNEW-" + projectSeq++,
+      code: "",
+      name: "",
+      company: defaultCompany,
+      note: "",
+      use: "사용",
+      draft: true
+    };
+    data.projects.unshift(project);
+    state.filters = {};
+    renderCriteria();
+    state.selectedId = project.tempId;
+    renderWorkspace();
+    toast("프로젝트 등록을 열었습니다. 프로젝트명을 입력하세요.");
+    const input = $("composite").querySelector('[data-field="name"]');
+    if (input) input.focus();
+  }
+
+  function saveProject() {
+    const project = selectedProject();
+    if (!project) return;
+    const name = String(project.name || "").trim();
+    if (!name) {
+      toast("프로젝트명을 입력하세요.");
+      return;
+    }
+    if (data.projects.some((other) => other !== project && String(other.name || "").trim().toLowerCase() === name.toLowerCase())) {
+      toast("이미 있는 프로젝트명입니다.");
+      return;
+    }
+    const creating = !!project.draft;
+    let code = String(project.code || "").trim().toUpperCase();
+    if (creating && !code) code = "";
+    if (creating && code && !/^PJ-\d{4}$/.test(code)) {
+      toast("프로젝트 코드는 PJ-0001 형식으로 입력하세요.");
+      return;
+    }
+    const payload = {
+      code: code,
+      name: name,
+      company: project.company || "GMS",
+      note: String(project.note || "").trim(),
+      use: project.use || "사용"
+    };
+    const path = creating ? "/sales-projects" : "/sales-projects/" + encodeURIComponent(project.code);
+    fetch(apiBase() + path, {
+      method: creating ? "POST" : "PATCH",
+      headers: authHeaders(true),
+      body: JSON.stringify(payload)
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "프로젝트를 저장하지 못했습니다.");
+        applySaved(project, body);
+        toast(creating ? "프로젝트를 등록했습니다." : "프로젝트를 수정했습니다.");
+      })
+      .catch((error) => toast(error.message || "프로젝트를 저장하지 못했습니다."));
+  }
+
+  function setProjectUse(next) {
+    const project = selectedProject();
+    if (!project || project.draft) return;
+    if (project.use === next) return;
+    fetch(apiBase() + "/sales-projects/" + encodeURIComponent(project.code), {
+      method: "PATCH",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        code: project.code,
+        name: project.name,
+        company: project.company || "GMS",
+        note: project.note || "",
+        use: next
+      })
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "사용 여부를 바꾸지 못했습니다.");
+        applySaved(project, body);
+        toast(next === "중지" ? "사용 중지로 바꿨습니다." : "사용으로 바꿨습니다.");
+      })
+      .catch((error) => toast(error.message || "사용 여부를 바꾸지 못했습니다."));
+  }
+
+  function deleteProject() {
+    const project = selectedProject();
+    if (!project || project.draft) return;
+    confirmNotice("프로젝트 " + project.code + " (" + project.name + ") 를 삭제할까요?", () => {
+      fetch(apiBase() + "/sales-projects/" + encodeURIComponent(project.code), {
+        method: "DELETE",
+        headers: authHeaders(false)
+      })
+        .then(async (response) => {
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.message || "프로젝트를 삭제하지 못했습니다.");
+          data.projects = data.projects.filter((row) => row !== project);
+          if (body.audit) data.audit.unshift(body.audit);
+          state.selectedId = firstId(filtered());
+          renderWorkspace();
+          toast("프로젝트를 삭제했습니다.");
+        })
+        .catch((error) => toast(error.message || "프로젝트를 삭제하지 못했습니다."));
     }, "삭제");
   }
   function selectedAccount() {
@@ -3764,6 +3941,13 @@
       }];
     }
     if (state.module === "sales") {
+      if (state.salesView === "projects") {
+        return [{
+          note: record.draft
+            ? "프로젝트명을 입력하고 저장하세요. 코드는 비우면 PJ-0001 형식으로 자동 부여됩니다."
+            : "프로젝트 " + (record.code || "") + " / " + (record.name || "")
+        }];
+      }
       return [{
         note: record.draft
           ? "GM/GMS 발주서 Location의 Code·Address를 등록합니다."
@@ -3800,10 +3984,12 @@
     return (order.id + order.vendor + order.lines.map((line) => line.code + line.name).join("")).toLowerCase();
   }
   function listCaption() {
-    return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", sales: "입고처", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정" }[state.module];
+    if (state.module === "sales") return state.salesView === "projects" ? "프로젝트" : "입고처";
+    return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정" }[state.module];
   }
   function detailCaption() {
-    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", sales: "입고처 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보" }[state.module];
+    if (state.module === "sales") return state.salesView === "projects" ? "프로젝트 정보" : "입고처 정보";
+    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보" }[state.module];
   }
   function lineCaption() {
     if (state.module === "products" && state.productView === "bom") return "BOM 자재";
