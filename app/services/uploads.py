@@ -26,21 +26,40 @@ def safe_filename(name: str) -> str:
     return cleaned or "file"
 
 
-async def save_price_attachment(file: UploadFile) -> tuple[str, str, str, int]:
-    original = safe_filename(file.filename or "공문.pdf")
+async def _save_upload(file: UploadFile, *, allowed: set[str], empty_message: str, type_message: str) -> tuple[str, str, str, int, bytes]:
+    original = safe_filename(file.filename or "file.pdf")
     suffix = Path(original).suffix.lower()
-    if suffix not in ALLOWED_EXTENSIONS:
-        raise AppError("invalid_file", "공문은 PDF, 이미지, DOC, HWP만 첨부할 수 있습니다.")
+    if suffix not in allowed:
+        raise AppError("invalid_file", type_message)
     raw = await file.read()
     if not raw:
-        raise AppError("invalid_file", "빈 파일은 첨부할 수 없습니다.")
+        raise AppError("invalid_file", empty_message)
     if len(raw) > MAX_UPLOAD_BYTES:
         raise AppError("invalid_file", "첨부 파일은 10MB 이하여야 합니다.")
     stored = uuid.uuid4().hex + "_" + original
     path = upload_root() / stored
     path.write_bytes(raw)
     content_type = (file.content_type or "").strip()[:120]
-    return original, stored, content_type, len(raw)
+    return original, stored, content_type, len(raw), raw
+
+
+async def save_price_attachment(file: UploadFile) -> tuple[str, str, str, int]:
+    original, stored, content_type, size_bytes, _raw = await _save_upload(
+        file,
+        allowed=ALLOWED_EXTENSIONS,
+        empty_message="빈 파일은 첨부할 수 없습니다.",
+        type_message="공문은 PDF, 이미지, DOC, HWP만 첨부할 수 있습니다.",
+    )
+    return original, stored, content_type, size_bytes
+
+
+async def save_edi_pdf(file: UploadFile) -> tuple[str, str, str, int, bytes]:
+    return await _save_upload(
+        file,
+        allowed={".pdf"},
+        empty_message="빈 PDF는 등록할 수 없습니다.",
+        type_message="수주 등록은 PDF만 가능합니다.",
+    )
 
 
 def attachment_path(stored_name: str) -> Path:

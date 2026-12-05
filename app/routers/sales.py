@@ -1,10 +1,10 @@
-"""영업 입고처·프로젝트 API."""
+"""영업 입고처·프로젝트·수주(EDI PDF) API."""
 
 from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,11 +12,19 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.tokens import require_buyer
 from app.models.product import Company
-from app.models.sales import ReceivingLocation, SalesProject
+from app.models.sales import (
+    ReceivingLocation,
+    SalesOrderChange,
+    SalesOrderLine,
+    SalesOrderRelease,
+    SalesProject,
+)
 from app.routers.products import ensure_companies, find_company
 from app.routers.suppliers import db_session
 from app.routers.trade import clean_use
 from app.services.audit import actor_name, add_audit, audit_public
+from app.services.edi_pdf import parse_material_release_pdf
+from app.services.uploads import save_edi_pdf
 
 router = APIRouter(tags=["sales"])
 PROJECT_CODE_RE = re.compile(r"^PJ-\d{4}$")
@@ -303,6 +311,311 @@ def delete_sales_project(
     name = row.name
     db.delete(row)
     audit = add_audit(db, user=user, action="삭제", target=target, before=name, after="", note="프로젝트")
+    db.commit()
+    db.refresh(audit)
+    return {"record": None, "audit": audit_public(audit)}
+
+
+def next_sales_order_doc_no(db: Session) -> str:
+    codes = [row.doc_no for row in db.scalars(select(SalesOrderRelease)).all() if row.doc_no.startswith("SO-")]
+    max_num = 0
+    for code in codes:
+        tail = code[3:]
+        if tail.isdigit():
+            max_num = max(max_num, int(tail))
+    return f"SO-{max_num + 1:04d}"
+
+
+def guess_company_for_release(db: Session, parsed: dict) -> Company | None:
+    ship_from = (parsed.get("ship_from_name") or "").upper()
+    if "GMS" in ship_from or "E-MOBILITY" in ship_from or "EMOBILITY" in ship_from:
+        return db.scalar(select(Company).where(Company.code == "GMS"))
+    if "GS TECH" in ship_from or "GST" in ship_from or "지에스" in ship_from:
+        return db.scalar(select(Company).where(Company.code == "GST"))
+    return db.scalar(select(Company).where(Company.code == "GMS"))
+
+
+def ensure_location_from_release(db: Session, *, code: str, address: str, loc_type: str, company: Company | None, note: str) -> None:
+    if not code:
+        return
+    row = db.scalar(select(ReceivingLocation).where(ReceivingLocation.code == code.upper()))
+    if row is None:
+        row = ReceivingLocation(code=code.upper(), address="", use_status="사용")
+        db.add(row)
+    row.address = (address or row.address or code)[:200]
+    row.loc_type = loc_type[:40]
+    row.company_id = company.id if company else row.company_id
+    row.note = note[:200]
+    row.use_status = "사용"
+
+
+def line_public(row: SalesOrderLine) -> dict:
+    return {
+        "part_number": row.part_number,
+        "part_name": row.part_name or "",
+        "po_number": row.po_number or "",
+        "week_start": row.week_start,
+        "forecast_type": row.forecast_type or "Planning",
+        "qty": int(row.qty or 0),
+    }
+
+
+def change_public(row: SalesOrderChange) -> dict:
+    return {
+        "part_number": row.part_number,
+        "ship_to_code": row.ship_to_code,
+        "week_start": row.week_start,
+        "change_type": row.change_type,
+        "before_qty": row.before_qty,
+        "after_qty": row.after_qty,
+        "before_forecast": row.before_forecast or "",
+        "after_forecast": row.after_forecast or "",
+    }
+
+
+def release_public(
+    row: SalesOrderRelease,
+    company: Company | None,
+    lines: list[SalesOrderLine] | None = None,
+    changes: list[SalesOrderChange] | None = None,
+) -> dict:
+    line_rows = lines or []
+    return {
+        "id": row.id,
+        "doc_no": row.doc_no,
+        "release_number": row.release_number or "",
+        "release_date": row.release_date or "",
+        "horizon_from": row.horizon_from or "",
+        "horizon_to": row.horizon_to or "",
+        "ship_from_code": row.ship_from_code or "",
+        "ship_from_name": row.ship_from_name or "",
+        "ship_to_code": row.ship_to_code or "",
+        "ship_to_address": row.ship_to_address or "",
+        "company": company.name if company else "",
+        "companyCode": company.code if company else "",
+        "original_name": row.original_name or "",
+        "note": row.note or "",
+        "created_by": row.created_by or "",
+        "created_at": row.created_at.isoformat(sep=" ", timespec="seconds") if row.created_at else "",
+        "line_count": len(line_rows),
+        "part_count": len({line.part_number for line in line_rows}),
+        "lines": [line_public(line) for line in sorted(line_rows, key=lambda item: (item.part_number, item.week_start))],
+        "changes": [change_public(change) for change in (changes or [])],
+    }
+
+
+def build_release_changes(
+    db: Session,
+    *,
+    previous: SalesOrderRelease | None,
+    current: SalesOrderRelease,
+    current_lines: list[dict],
+) -> list[SalesOrderChange]:
+    if previous is None:
+        return []
+    prev_lines = list(db.scalars(select(SalesOrderLine).where(SalesOrderLine.release_id == previous.id)).all())
+    prev_map = {(line.part_number, line.week_start): line for line in prev_lines}
+    curr_map = {(line["part_number"], line["week_start"]): line for line in current_lines}
+    changes: list[SalesOrderChange] = []
+    for key, curr in curr_map.items():
+        prev = prev_map.get(key)
+        if prev is None:
+            changes.append(
+                SalesOrderChange(
+                    from_release_id=previous.id,
+                    to_release_id=current.id,
+                    part_number=curr["part_number"],
+                    ship_to_code=current.ship_to_code,
+                    week_start=curr["week_start"],
+                    change_type="신규",
+                    before_qty=None,
+                    after_qty=curr["qty"],
+                    before_forecast="",
+                    after_forecast=curr["forecast_type"],
+                )
+            )
+        elif int(prev.qty or 0) != int(curr["qty"]) or (prev.forecast_type or "") != curr["forecast_type"]:
+            change_type = "수량변경" if int(prev.qty or 0) != int(curr["qty"]) else "속성변경"
+            changes.append(
+                SalesOrderChange(
+                    from_release_id=previous.id,
+                    to_release_id=current.id,
+                    part_number=curr["part_number"],
+                    ship_to_code=current.ship_to_code,
+                    week_start=curr["week_start"],
+                    change_type=change_type,
+                    before_qty=int(prev.qty or 0),
+                    after_qty=curr["qty"],
+                    before_forecast=prev.forecast_type or "",
+                    after_forecast=curr["forecast_type"],
+                )
+            )
+    for key, prev in prev_map.items():
+        if key not in curr_map:
+            changes.append(
+                SalesOrderChange(
+                    from_release_id=previous.id,
+                    to_release_id=current.id,
+                    part_number=prev.part_number,
+                    ship_to_code=current.ship_to_code,
+                    week_start=prev.week_start,
+                    change_type="삭제",
+                    before_qty=int(prev.qty or 0),
+                    after_qty=None,
+                    before_forecast=prev.forecast_type or "",
+                    after_forecast="",
+                )
+            )
+    return changes
+
+
+@router.get("/sales-orders")
+def list_sales_orders(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> list[dict]:
+    require_buyer(authorization)
+    ensure_companies(db)
+    companies = {row.id: row for row in db.scalars(select(Company)).all()}
+    releases = list(db.scalars(select(SalesOrderRelease).order_by(SalesOrderRelease.id.desc())).all())
+    lines = list(db.scalars(select(SalesOrderLine)).all())
+    by_release: dict[int, list[SalesOrderLine]] = {}
+    for line in lines:
+        by_release.setdefault(line.release_id, []).append(line)
+    return [
+        release_public(row, companies.get(row.company_id) if row.company_id else None, by_release.get(row.id, []))
+        for row in releases
+    ]
+
+
+@router.get("/sales-orders/{doc_no}")
+def get_sales_order(
+    doc_no: str,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    require_buyer(authorization)
+    row = db.scalar(select(SalesOrderRelease).where(SalesOrderRelease.doc_no == doc_no.strip().upper()))
+    if row is None:
+        raise AppError("not_found", "수주를 찾을 수 없습니다.", 404)
+    company = db.get(Company, row.company_id) if row.company_id else None
+    lines = list(db.scalars(select(SalesOrderLine).where(SalesOrderLine.release_id == row.id)).all())
+    changes = list(db.scalars(select(SalesOrderChange).where(SalesOrderChange.to_release_id == row.id)).all())
+    return release_public(row, company, lines, changes)
+
+
+@router.post("/sales-orders/upload", status_code=201)
+async def upload_sales_order(
+    file: UploadFile = File(...),
+    note: str = Form(""),
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    ensure_companies(db)
+    original, stored, _content_type, _size, raw = await save_edi_pdf(file)
+    parsed = parse_material_release_pdf(raw)
+    company = guess_company_for_release(db, parsed)
+
+    ensure_location_from_release(
+        db,
+        code=parsed["ship_to_code"],
+        address=parsed["ship_to_address"],
+        loc_type="Ship To",
+        company=company,
+        note="EDI 수주 PDF",
+    )
+    if parsed.get("material_issuer"):
+        ensure_location_from_release(
+            db,
+            code=parsed["material_issuer"],
+            address=f"Material Issuer {parsed['material_issuer']}",
+            loc_type="Material Issuer",
+            company=company,
+            note="EDI 수주 PDF",
+        )
+
+    previous = None
+    if parsed["ship_to_code"]:
+        previous = db.scalar(
+            select(SalesOrderRelease)
+            .where(SalesOrderRelease.ship_to_code == parsed["ship_to_code"])
+            .order_by(SalesOrderRelease.id.desc())
+            .limit(1)
+        )
+
+    doc_no = next_sales_order_doc_no(db)
+    release = SalesOrderRelease(
+        doc_no=doc_no,
+        release_number=parsed["release_number"],
+        release_date=parsed["release_date"],
+        horizon_from=parsed["horizon_from"],
+        horizon_to=parsed["horizon_to"],
+        ship_from_code=parsed["ship_from_code"],
+        ship_from_name=parsed["ship_from_name"],
+        ship_to_code=parsed["ship_to_code"],
+        ship_to_address=parsed["ship_to_address"],
+        company_id=company.id if company else None,
+        original_name=original,
+        stored_name=stored,
+        note=(note or "").strip()[:200] or "EDI PDF 수주등록",
+        created_by=user[:100],
+    )
+    db.add(release)
+    db.flush()
+
+    line_rows = [
+        SalesOrderLine(
+            release_id=release.id,
+            part_number=item["part_number"],
+            part_name=item["part_name"],
+            po_number=item["po_number"],
+            week_start=item["week_start"],
+            forecast_type=item["forecast_type"],
+            qty=item["qty"],
+        )
+        for item in parsed["lines"]
+    ]
+    for line in line_rows:
+        db.add(line)
+
+    changes = build_release_changes(db, previous=previous, current=release, current_lines=parsed["lines"])
+    for change in changes:
+        db.add(change)
+
+    audit = add_audit(
+        db,
+        user=user,
+        action="등록",
+        target=doc_no,
+        after=f"{parsed['ship_to_code']} / {parsed['parts']}품번 / {len(parsed['lines'])}라인",
+        note="수주 PDF",
+    )
+    db.commit()
+    db.refresh(release)
+    db.refresh(audit)
+    company = db.get(Company, release.company_id) if release.company_id else None
+    lines = list(db.scalars(select(SalesOrderLine).where(SalesOrderLine.release_id == release.id)).all())
+    change_rows = list(db.scalars(select(SalesOrderChange).where(SalesOrderChange.to_release_id == release.id)).all())
+    return {"record": release_public(release, company, lines, change_rows), "audit": audit_public(audit)}
+
+
+@router.delete("/sales-orders/{doc_no}")
+def delete_sales_order(
+    doc_no: str,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    row = db.scalar(select(SalesOrderRelease).where(SalesOrderRelease.doc_no == doc_no.strip().upper()))
+    if row is None:
+        raise AppError("not_found", "수주를 찾을 수 없습니다.", 404)
+    target = row.doc_no
+    before = row.original_name
+    db.delete(row)
+    audit = add_audit(db, user=user, action="삭제", target=target, before=before, after="", note="수주 PDF")
     db.commit()
     db.refresh(audit)
     return {"record": None, "audit": audit_public(audit)}
