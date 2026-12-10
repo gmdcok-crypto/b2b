@@ -3657,8 +3657,16 @@
     renderWorkspace();
   }
 
+  function currentWeekStartMs() {
+    const now = new Date();
+    const day = now.getDay(); // 0=일
+    const mondayOffset = day === 0 ? -6 : 1 - day;
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + mondayOffset);
+    return Date.UTC(monday.getFullYear(), monday.getMonth(), monday.getDate());
+  }
+
   function ediWeekBoardSig() {
-    return data.salesOrders
+    return String(currentWeekStartMs()) + "|" + data.salesOrders
       .filter((row) => !row.draft && row.doc_no)
       .map((row) => [row.id || "", row.doc_no, row.ship_to_code || "", (row.lines || []).length].join(":"))
       .join("|");
@@ -3667,6 +3675,7 @@
   function ediWeekBoard() {
     const sig = ediWeekBoardSig();
     if (data._ediWeekBoard && data._ediWeekBoard.sig === sig) return data._ediWeekBoard;
+    const minWeekMs = currentWeekStartMs();
     const orders = data.salesOrders
       .filter((row) => !row.draft && row.doc_no)
       .slice()
@@ -3679,6 +3688,8 @@
         const part = String(line.part_number || "").trim();
         const week = String(line.week_start || "").trim();
         if (!part || !week) return;
+        // 지난 주차 제외 (이번 주 월요일 미만)
+        if (parseWeekStart(week) < minWeekMs) return;
         weekSet.add(week);
         const key = part + "\t" + ship;
         let row = partMap.get(key);
