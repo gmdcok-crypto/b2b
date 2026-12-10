@@ -36,9 +36,37 @@
   $("today").textContent = formatDate(today);
   $("today").setAttribute("datetime", formatDate(today));
 
-  document.querySelectorAll(".nav-item").forEach((button) => {
-    button.addEventListener("click", () => openModule(button.dataset.module));
-  });
+  const navRoot = document.querySelector(".nav");
+  if (navRoot) {
+    navRoot.addEventListener("click", (event) => {
+      const button = event.target.closest(".nav-item");
+      if (!button || button.disabled) return;
+      const moduleName = button.dataset.module;
+      if (!moduleName) return;
+      if (button.dataset.treeToggle) {
+        const treeKey = button.dataset.treeToggle;
+        const tree = document.querySelector('.nav-tree[data-tree="' + treeKey + '"]');
+        const alreadyOpen = tree && tree.classList.contains("is-open") && state.module === moduleName;
+        if (alreadyOpen) {
+          setTreeOpen(treeKey, false);
+          return;
+        }
+        if (moduleName === "sales") openModule("sales", { salesView: state.module === "sales" ? state.salesView : "locations" });
+        else if (moduleName === "products") openModule("products", { productView: state.module === "products" ? state.productView : "info" });
+        else openModule(moduleName);
+        return;
+      }
+      if (button.dataset.salesView) {
+        openModule("sales", { salesView: button.dataset.salesView });
+        return;
+      }
+      if (button.dataset.productView) {
+        openModule("products", { productView: button.dataset.productView });
+        return;
+      }
+      openModule(moduleName);
+    });
+  }
 
   if (supplier) applySupplierShell();
   else applyBuyerShell();
@@ -75,7 +103,36 @@
     });
   }
 
-  function openModule(name) {
+  function setTreeOpen(treeKey, open) {
+    const tree = document.querySelector('.nav-tree[data-tree="' + treeKey + '"]');
+    if (!tree) return;
+    tree.classList.toggle("is-open", !!open);
+    const children = tree.querySelector(".nav-children");
+    if (children) children.hidden = !open;
+    const parent = tree.querySelector(".nav-parent");
+    if (parent) parent.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  function syncNavTree() {
+    document.querySelectorAll(".nav-item").forEach((button) => {
+      let active = false;
+      if (button.dataset.salesView) {
+        active = state.module === "sales" && state.salesView === button.dataset.salesView;
+      } else if (button.dataset.productView) {
+        active = state.module === "products" && state.productView === button.dataset.productView;
+      } else if (button.classList.contains("nav-parent")) {
+        active = button.dataset.module === state.module;
+      } else {
+        active = button.dataset.module === state.module;
+      }
+      button.classList.toggle("is-active", active);
+    });
+    setTreeOpen("sales", state.module === "sales");
+    setTreeOpen("products", state.module === "products");
+  }
+
+  function openModule(name, options) {
+    options = options || {};
     if (name === "accounts" && !isBuyerAdmin()) {
       toast("관리자만 계정을 관리할 수 있습니다.");
       name = "orders";
@@ -89,20 +146,29 @@
     state.module = name;
     state.message = "";
     if (name !== "products") state.productView = "info";
+    else if (options.productView) state.productView = options.productView === "bom" ? "bom" : "info";
     if (name !== "sales") state.salesView = "locations";
-    state.sortKey = name === "orders" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : "code";
+    else if (options.salesView) {
+      state.salesView = options.salesView === "orders" ? "orders" : options.salesView === "projects" ? "projects" : "locations";
+    }
+    state.sortKey = name === "orders" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : name === "sales" && state.salesView === "orders" ? "doc_no" : "code";
     state.sortDir = name === "prices" || name === "items" || name === "products" || name === "vendors" || name === "accounts" || name === "sales" ? "asc" : "desc";
     if (!supplier && name === "prices" && pendingPriceRequests() > 0) {
       state.filters = { status: isBuyerApprover() ? "검토완료" : "승인대기" };
     } else {
       state.filters = {};
     }
-    document.querySelectorAll(".nav-item").forEach((button) => {
-      button.classList.toggle("is-active", button.dataset.module === name);
-    });
+    syncNavTree();
     $("crumb").textContent = TITLES[name];
     renderCriteria();
     state.selectedId = firstId(filtered());
+    if (name === "products" && state.productView === "bom") {
+      const product = selectedProduct();
+      if (product && !product.draft) {
+        delete product._bomLines;
+        productBomLines(product);
+      }
+    }
     renderCommand();
     renderWorkspace();
     renderStatus();
@@ -211,18 +277,6 @@
       return [
         { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
         "|",
-        {
-          label: "제품",
-          kind: onBom ? "" : "primary",
-          run: () => setProductView("info")
-        },
-        {
-          label: "BOM",
-          kind: onBom ? "primary" : "",
-          enable: () => !!product && !product.draft,
-          run: () => setProductView("bom")
-        },
-        "|",
         { label: "신규", enable: () => !onBom, run: newProduct },
         {
           label: "저장",
@@ -307,22 +361,6 @@
       const inUse = !record || record.use !== "중지";
       return [
         { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
-        "|",
-        {
-          label: "입고처",
-          kind: !onProjects && !onOrders ? "primary" : "",
-          run: () => setSalesView("locations")
-        },
-        {
-          label: "프로젝트",
-          kind: onProjects ? "primary" : "",
-          run: () => setSalesView("projects")
-        },
-        {
-          label: "EDI",
-          kind: onOrders ? "primary" : "",
-          run: () => setSalesView("orders")
-        },
         "|",
         {
           label: onOrders ? "EDI등록" : "신규",
@@ -492,7 +530,7 @@
         products: data.products.filter((row) => row.draft),
         locations: data.locations.filter((row) => row.draft),
         projects: data.projects.filter((row) => row.draft),
-        salesOrders: data.salesOrders.filter((row) => row.draft)
+        salesOrders: data.salesOrders.filter((row) => row.draft && row.tempId)
       };
       data.orders = drafts.orders.concat(orders);
       data.prices = drafts.prices.concat(prices);
@@ -502,7 +540,7 @@
       data.companies = companies;
       data.locations = drafts.locations.concat(locations);
       data.projects = drafts.projects.concat(projects || []);
-      data.salesOrders = drafts.salesOrders.concat(salesOrders || []);
+      data.salesOrders = drafts.salesOrders.concat(salesOrders || []).filter((row) => row.draft || String(row.doc_no || "").trim());
       data.boms = {};
       (boms || []).forEach((row) => {
         if (row && row.product) data.boms[row.product] = row;
@@ -1056,7 +1094,12 @@
     if (state.module === "sales") {
       if (state.salesView === "orders") {
         return [
-          { key: "doc_no", label: "문서번호", width: "120px" },
+          {
+            key: "doc_no",
+            label: "문서번호",
+            width: "120px",
+            render: (row) => (row.draft ? "신규" : (row.doc_no || ""))
+          },
           { key: "ship_to_code", label: "입고처", width: "90px" },
           { key: "ship_to_address", label: "Address" },
           { key: "part_count", label: "품번", width: "56px", align: "num" },
@@ -2397,6 +2440,7 @@
       delete product._bomLines;
       productBomLines(product);
     }
+    syncNavTree();
     renderCommand();
     paintDetail();
     paintTab();
@@ -2890,6 +2934,8 @@
     if (state.module === "sales") {
       if (state.salesView === "orders") {
         return data.salesOrders.filter((row) => {
+          // 저장 실패한 빈 잔여행(문서번호 없고 draft도 아님)은 목록에서 제외
+          if (!row.draft && !String(row.doc_no || "").trim()) return false;
           if (filters.company && filters.company !== "전체" && row.company !== filters.company) return false;
           const parts = (row.lines || []).map((line) => line.part_number).join(" ");
           const hay = [row.doc_no, row.ship_to_code, row.ship_to_address, row.original_name, row.company, parts].join(" ");
@@ -3525,8 +3571,10 @@
   function setSalesView(view) {
     state.salesView = view === "orders" ? "orders" : view === "projects" ? "projects" : "locations";
     state.filters = {};
+    syncNavTree();
     renderCriteria();
     state.selectedId = firstId(filtered());
+    renderCommand();
     renderWorkspace();
   }
 
@@ -3820,17 +3868,22 @@
     })
       .then(async (response) => {
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload.message || "수주를 등록하지 못했습니다.");
-        delete order._file;
-        applySaved(order, payload);
-        // 입고처가 PDF에서 새로 생겼을 수 있어 목록 갱신
-        return fetchList("/receiving-locations").then((locations) => {
-          const drafts = data.locations.filter((row) => row.draft);
-          data.locations = drafts.concat(locations || []);
-          toast("수주를 등록했습니다. 스케줄 " + ((payload.record && payload.record.line_count) || 0) + "라인");
+        if (!response.ok) throw new Error(payload.message || "EDI를 등록하지 못했습니다.");
+        const saved = payload.record;
+        if (!saved || !saved.doc_no) throw new Error("등록 응답에 문서번호가 없습니다.");
+        // 작성 초안을 제거하고 서버 목록으로 교체(빈 행·중복 방지)
+        data.salesOrders = data.salesOrders.filter((row) => row !== order && !row.draft);
+        if (payload.audit) data.audit.unshift(payload.audit);
+        return Promise.all([fetchList("/sales-orders"), fetchList("/receiving-locations")]).then(([salesOrders, locations]) => {
+          data.salesOrders = (salesOrders || []).slice();
+          const locationDrafts = data.locations.filter((row) => row.draft);
+          data.locations = locationDrafts.concat(locations || []);
+          state.selectedId = saved.doc_no;
+          renderWorkspace();
+          toast("EDI를 등록했습니다. 스케줄 " + (saved.line_count || 0) + "라인");
         });
       })
-      .catch((error) => toast(error.message || "수주를 등록하지 못했습니다."));
+      .catch((error) => toast(error.message || "EDI를 등록하지 못했습니다."));
   }
 
   function deleteSalesOrder() {
