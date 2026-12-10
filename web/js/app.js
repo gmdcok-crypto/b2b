@@ -813,8 +813,7 @@
       if (onOrders || onWeeks || onCompare) {
         box.append(
           field("회사", select("company", ["전체", ...companyNames], "전체")),
-          field("검색", searchInput("q", onCompare ? "품번, 품명, 입고처, 주차" : onWeeks ? "품번, 품명, 입고처, 회사" : "문서번호, 입고처, 파일명, 품번"))
-        );
+          field("검색", searchInput("q", onCompare ? "품번, 품명, 입고처, 회사" : onWeeks ? "품번, 품명, 입고처, 회사" : "문서번호, 입고처, 파일명, 품번"))        );
       } else {
         box.append(
           field("사용", select("use", ["전체", "사용", "중지"], "전체")),
@@ -884,6 +883,20 @@
   function paintList() {
     const host = $("composite").querySelector(".list-pane .grid-scroll, .audit-pane .grid-scroll");
     if (!host) return;
+    if (state.module === "sales" && state.salesView === "compare") {
+      const board = ediCompareBoard();
+      const products = compareVisibleProducts(board);
+      const table = buildCompareExcelTable(board, products);
+      host.replaceChildren(table);
+      const meta = document.querySelector(".list-pane .cap-meta, .audit-pane .cap-meta");
+      if (meta) {
+        meta.textContent = "제품 " + products.length + " · 주차 " + board.weeks.length + (state.compareOnlyDiff ? " (변경만)" : "");
+      }
+      host.onclick = null;
+      host.onkeydown = null;
+      paintTab();
+      return;
+    }
     const rows = sortRows(filtered());
     const columns = listColumns();
     const table = gridTable(columns, rows, true);
@@ -892,16 +905,11 @@
       const weekCount = ediWeekBoard().weeks.length;
       table.style.minWidth = String(420 + weekCount * 72) + "px";
     }
-    if (state.module === "sales" && state.salesView === "compare") {
-      table.style.minWidth = "980px";
-    }
     host.replaceChildren(table);
     const meta = document.querySelector(".list-pane .cap-meta, .audit-pane .cap-meta");
     if (meta) {
       if (state.module === "sales" && state.salesView === "weeks") {
         meta.textContent = "품번 " + rows.length + " · 주차 " + ediWeekBoard().weeks.length;
-      } else if (state.module === "sales" && state.salesView === "compare") {
-        meta.textContent = rows.length + "건" + (state.compareOnlyDiff ? " (변경만)" : "");
       } else meta.textContent = rows.length + "건";
     }
     const body = host.querySelector("tbody");
@@ -1181,38 +1189,8 @@
       }
       if (state.salesView === "compare") {
         return [
-          { key: "part_number", label: "품번", width: "110px" },
-          { key: "part_name", label: "품명", width: "150px" },
-          { key: "ship_to_name", label: "입고처", width: "160px" },
-          { key: "week_start", label: "주차", width: "90px" },
-          {
-            key: "prev_qty",
-            label: "전주",
-            width: "84px",
-            align: "num",
-            render: (row) => (row.prev_qty == null ? "" : qty(row.prev_qty))
-          },
-          {
-            key: "curr_qty",
-            label: "이번주",
-            width: "84px",
-            align: "num",
-            render: (row) => (row.curr_qty == null ? "" : qty(row.curr_qty))
-          },
-          {
-            key: "diff",
-            label: "차이",
-            width: "84px",
-            align: "num",
-            render: (row) => {
-              if (row.diff == null) return "";
-              const text = (row.diff > 0 ? "+" : "") + qty(row.diff);
-              return el("span", { class: row.diff > 0 ? "state ok" : row.diff < 0 ? "state stop" : "" }, text);
-            }
-          },
-          { key: "change_type", label: "구분", width: "84px", render: (row) => stateNode(row.change_type) },
-          { key: "prev_doc", label: "전주문서", width: "110px" },
-          { key: "curr_doc", label: "이번주문서", width: "110px" }
+          { key: "week_start", label: "Week", width: "90px" },
+          { key: "note", label: "안내", render: () => "엑셀 양식(주차 행 · 제품별 전주/이번주/차이)으로 표시됩니다." }
         ];
       }
       if (state.salesView === "orders") {
@@ -3076,13 +3054,7 @@
         });
       }
       if (state.salesView === "compare") {
-        return ediCompareBoard().rows.filter((row) => {
-          if (state.compareOnlyDiff && row.change_type === "동일") return false;
-          if (filters.company && filters.company !== "전체" && row.company !== filters.company) return false;
-          const hay = [row.part_number, row.part_name, row.ship_to_name, row.ship_to_code, row.week_start, row.change_type, row.prev_doc, row.curr_doc].join(" ");
-          if (filters.q && !hay.toLowerCase().includes(filters.q.toLowerCase())) return false;
-          return true;
-        });
+        return compareVisibleProducts(ediCompareBoard()).map((product) => Object.assign({ id: product.key }, product));
       }
       const rows = state.salesView === "projects" ? data.projects : data.locations;
       return rows.filter((row) => {
@@ -3257,7 +3229,7 @@
     else if (record && state.module === "products") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.company || "");
     else if (record && state.module === "sales") {
       if (state.salesView === "weeks") left += "  ·  " + (record.part_number || "") + "  ·  주차 " + ediWeekBoard().weeks.length;
-      else if (state.salesView === "compare") left += "  ·  " + (record.part_number || "") + "  ·  " + (record.change_type || "");
+      else if (state.salesView === "compare") left += "  ·  " + (record.part_number || "") + "  ·  " + (record.ship_to_name || "");
       else if (state.salesView === "orders") left += "  ·  " + (record.doc_no || "신규") + "  ·  " + (record.ship_to_code || record.original_name || "");
       else left += "  ·  " + (record.code || "신규") + "  ·  " + ((state.salesView === "projects" ? record.name : record.address) || "");
     }
@@ -3279,12 +3251,23 @@
     root.className = "print-root";
     root.replaceChildren();
     if (state.module === "orders" && selectedOrder()) printOrder(root, selectedOrder());
-    else {
+    else if (state.module === "sales" && state.salesView === "compare") {
+      root.append(el("h1", {}, "해외 수출품 발주량 변화"));
+      const board = ediCompareBoard();
+      const products = compareVisibleProducts(board);
+      root.append(
+        el(
+          "div",
+          { class: "print-meta" },
+          el("span", {}, "제품 " + products.length + " · 주차 " + board.weeks.length),
+          el("span", {}, state.compareOnlyDiff ? "변경만" : "전체")
+        )
+      );
+      root.append(buildCompareExcelTable(board, products));
+    } else {
       const title = state.module === "sales" && state.salesView === "weeks"
         ? "EDI 주차별 스케줄"
-        : state.module === "sales" && state.salesView === "compare"
-          ? "EDI 전주·이번주 비교"
-          : TITLES[state.module];
+        : TITLES[state.module];
       printTable(root, title, listColumns(), sortRows(filtered()));
     }
     window.print();
@@ -3710,7 +3693,7 @@
         return ediWeekBoard().rows.find((row) => rowId(row) === state.selectedId) || null;
       }
       if (state.salesView === "compare") {
-        return ediCompareBoard().rows.find((row) => rowId(row) === state.selectedId) || null;
+        return compareVisibleProducts(ediCompareBoard()).find((row) => rowId(row) === state.selectedId) || null;
       }
       if (state.salesView === "orders") return selectedSalesOrder();
       if (state.salesView === "projects") return selectedProject();
@@ -3830,6 +3813,95 @@
     return ediWeekBoardSig();
   }
 
+  function compareVisibleProducts(board) {
+    const filters = state.filters || {};
+    const q = String(filters.q || "").toLowerCase();
+    return (board.products || []).filter((product) => {
+      if (state.compareOnlyDiff && !product.has_change) return false;
+      if (filters.company && filters.company !== "전체" && product.company !== filters.company) return false;
+      const hay = [product.part_number, product.part_name, product.ship_to_name, product.ship_to_code, product.company, product.prev_doc, product.curr_doc].join(" ").toLowerCase();
+      if (q && !hay.includes(q)) return false;
+      return true;
+    });
+  }
+
+  function compareQtyText(value) {
+    if (value == null || value === "") return "";
+    return qty(value);
+  }
+
+  function buildCompareExcelTable(board, products) {
+    const table = el("table", { class: "grid compare-excel" });
+    table.style.minWidth = String(90 + products.length * 210) + "px";
+    const colgroup = el("colgroup");
+    colgroup.append(el("col", { style: "width:90px" }));
+    products.forEach(() => {
+      colgroup.append(el("col", { style: "width:70px" }));
+      colgroup.append(el("col", { style: "width:70px" }));
+      colgroup.append(el("col", { style: "width:70px" }));
+    });
+    table.append(colgroup);
+
+    const head = el("thead");
+    const rowPn = el("tr");
+    rowPn.append(el("th", { rowspan: "3" }, "Week"));
+    products.forEach((product) => {
+      const label = (product.part_name ? product.part_name + " " : "") + "PN " + product.part_number;
+      rowPn.append(el("th", { colspan: "3", class: "compare-pn" }, label));
+    });
+    head.append(rowPn);
+
+    const rowLoc = el("tr");
+    products.forEach((product) => {
+      rowLoc.append(el("th", { colspan: "3", class: "compare-loc" }, product.ship_to_name || product.ship_to_code || ""));
+    });
+    head.append(rowLoc);
+
+    const rowDate = el("tr");
+    products.forEach((product) => {
+      rowDate.append(el("th", { class: "num" }, product.prev_date || "전주"));
+      rowDate.append(el("th", { class: "num" }, product.curr_date || "이번주"));
+      rowDate.append(el("th", { class: "num" }, "차이"));
+    });
+    head.append(rowDate);
+    table.append(head);
+
+    const body = el("tbody");
+    const totals = products.map(() => ({ prev: 0, curr: 0, diff: 0 }));
+    board.weeks.forEach((week) => {
+      const tr = el("tr");
+      tr.append(el("td", {}, week));
+      products.forEach((product, index) => {
+        const cell = (board.cells[product.key] && board.cells[product.key][week]) || {};
+        const prevQty = cell.prev_qty;
+        const currQty = cell.curr_qty;
+        const diff = (currQty == null ? 0 : Number(currQty)) - (prevQty == null ? 0 : Number(prevQty));
+        if (prevQty != null) totals[index].prev += Number(prevQty);
+        if (currQty != null) totals[index].curr += Number(currQty);
+        totals[index].diff += diff;
+        const diffClass = diff > 0 ? "num state ok" : diff < 0 ? "num state stop" : "num";
+        tr.append(el("td", { class: "num" }, compareQtyText(prevQty)));
+        tr.append(el("td", { class: "num" }, compareQtyText(currQty)));
+        tr.append(el("td", { class: diffClass }, diff === 0 && prevQty == null && currQty == null ? "" : ((diff > 0 ? "+" : "") + qty(diff))));
+      });
+      body.append(tr);
+    });
+    table.append(body);
+
+    const foot = el("tfoot");
+    const sum = el("tr");
+    sum.append(el("td", {}, "합계"));
+    totals.forEach((total) => {
+      const diffClass = total.diff > 0 ? "num state ok" : total.diff < 0 ? "num state stop" : "num";
+      sum.append(el("td", { class: "num" }, qty(total.prev)));
+      sum.append(el("td", { class: "num" }, qty(total.curr)));
+      sum.append(el("td", { class: diffClass }, (total.diff > 0 ? "+" : "") + qty(total.diff)));
+    });
+    foot.append(sum);
+    table.append(foot);
+    return table;
+  }
+
   function ediCompareBoard() {
     const sig = ediCompareBoardSig();
     if (data._ediCompareBoard && data._ediCompareBoard.sig === sig) return data._ediCompareBoard;
@@ -3845,92 +3917,87 @@
         byShip.get(ship).push(order);
       });
 
-    const rows = [];
+    const products = [];
+    const cells = {};
+    const weekSet = new Set();
+
     byShip.forEach((list, ship) => {
       const curr = list[list.length - 1];
       const prev = list.length > 1 ? list[list.length - 2] : null;
       const shipName = shipToLocationName(ship, curr.ship_to_address || (prev && prev.ship_to_address) || "");
       const company = curr.company || (prev && prev.company) || "";
-      const prevMap = new Map();
-      if (prev) {
-        (prev.lines || []).forEach((line) => {
+      const collect = (order) => {
+        const map = new Map();
+        if (!order) return map;
+        (order.lines || []).forEach((line) => {
           const part = String(line.part_number || "").trim();
           const week = normalizeWeekStart(line.week_start || "");
           if (!part || !week || parseWeekStart(week) < minWeekMs) return;
+          weekSet.add(week);
           const key = part + "\t" + week;
-          const existing = prevMap.get(key);
-          if (existing) existing.qty += Number(line.qty || 0);
-          else {
-            prevMap.set(key, {
-              part_number: part,
-              part_name: line.part_name || "",
-              week_start: week,
-              qty: Number(line.qty || 0)
-            });
-          }
+          const row = map.get(key) || { qty: 0, part_name: line.part_name || "" };
+          row.qty += Number(line.qty || 0);
+          if (line.part_name) row.part_name = line.part_name;
+          map.set(key, row);
         });
-      }
-      const currMap = new Map();
-      (curr.lines || []).forEach((line) => {
-        const part = String(line.part_number || "").trim();
-        const week = normalizeWeekStart(line.week_start || "");
-        if (!part || !week || parseWeekStart(week) < minWeekMs) return;
-        const key = part + "\t" + week;
-        const existing = currMap.get(key);
-        if (existing) existing.qty += Number(line.qty || 0);
-        else {
-          currMap.set(key, {
-            part_number: part,
-            part_name: line.part_name || "",
-            week_start: week,
-            qty: Number(line.qty || 0)
-          });
-        }
-      });
-      const keys = new Set([...prevMap.keys(), ...currMap.keys()]);
-      keys.forEach((key) => {
-        const p = prevMap.get(key);
-        const c = currMap.get(key);
-        const prevQty = p ? Number(p.qty || 0) : null;
-        const currQty = c ? Number(c.qty || 0) : null;
-        let changeType = "동일";
-        let diff = null;
-        if (prevQty == null && currQty != null) {
-          changeType = "신규";
-          diff = currQty;
-        } else if (prevQty != null && currQty == null) {
-          changeType = "삭제";
-          diff = -prevQty;
-        } else if (prevQty !== currQty) {
-          changeType = "수량변경";
-          diff = currQty - prevQty;
-        } else {
-          diff = 0;
-        }
-        rows.push({
-          part_number: (c || p).part_number,
-          part_name: (c && c.part_name) || (p && p.part_name) || "",
+        return map;
+      };
+      const prevMap = collect(prev);
+      const currMap = collect(curr);
+      const partSet = new Set();
+      prevMap.forEach((_v, key) => partSet.add(key.split("\t")[0]));
+      currMap.forEach((_v, key) => partSet.add(key.split("\t")[0]));
+      Array.from(partSet).sort().forEach((part) => {
+        const key = part + "|" + ship;
+        let hasChange = false;
+        const partCells = {};
+        weekSet.forEach((week) => {
+          const mapKey = part + "\t" + week;
+          const p = prevMap.get(mapKey);
+          const c = currMap.get(mapKey);
+          if (!p && !c) return;
+          const prevQty = p ? p.qty : null;
+          const currQty = c ? c.qty : null;
+          if (prevQty !== currQty) hasChange = true;
+          partCells[week] = {
+            prev_qty: prevQty,
+            curr_qty: currQty,
+            diff: (currQty == null ? 0 : currQty) - (prevQty == null ? 0 : prevQty)
+          };
+        });
+        const partName = (() => {
+          for (const week of weekSet) {
+            const mapKey = part + "\t" + week;
+            const hit = currMap.get(mapKey) || prevMap.get(mapKey);
+            if (hit && hit.part_name) return hit.part_name;
+          }
+          return "";
+        })();
+        products.push({
+          key: key,
+          part_number: part,
+          part_name: partName,
           ship_to_code: ship,
           ship_to_name: shipName,
           company: company,
-          week_start: (c || p).week_start,
-          prev_qty: prevQty,
-          curr_qty: currQty,
-          diff: diff,
-          change_type: changeType,
           prev_doc: prev ? prev.doc_no : "",
-          curr_doc: curr.doc_no || ""
+          curr_doc: curr.doc_no || "",
+          prev_date: prev ? normalizeWeekStart(prev.release_date || "") || "전주" : "전주",
+          curr_date: normalizeWeekStart(curr.release_date || "") || "이번주",
+          has_change: hasChange
         });
+        cells[key] = partCells;
       });
     });
-    rows.sort((a, b) => {
-      const shipCmp = (a.ship_to_code || "").localeCompare(b.ship_to_code || "");
-      if (shipCmp) return shipCmp;
+
+    // weekSet may grow during collect; rebuild product cells for all final weeks
+    const weeks = Array.from(weekSet).sort((a, b) => parseWeekStart(a) - parseWeekStart(b));
+    products.sort((a, b) => {
       const partCmp = a.part_number.localeCompare(b.part_number);
       if (partCmp) return partCmp;
-      return parseWeekStart(a.week_start) - parseWeekStart(b.week_start);
+      return (a.ship_to_code || "").localeCompare(b.ship_to_code || "");
     });
-    data._ediCompareBoard = { sig: sig, rows: rows };
+    data._ediCompareBoard = { sig: sig, weeks: weeks, products: products, cells: cells };
     return data._ediCompareBoard;
   }
 
@@ -4630,9 +4697,8 @@
     if (state.module === "products") return row.draft ? row.tempId : row.code;
     if (state.module === "sales") {
       if (state.salesView === "weeks") return (row.part_number || "") + "|" + (row.ship_to_code || "");
-      if (state.salesView === "compare") {
-        return [row.ship_to_code || "", row.part_number || "", row.week_start || ""].join("|");
-      }
+      if (state.salesView === "compare") return row.key || ((row.part_number || "") + "|" + (row.ship_to_code || ""));
+
       if (state.salesView === "orders") return row.draft ? row.tempId : row.doc_no;
       return row.draft ? row.tempId : row.code;
     }
@@ -4650,7 +4716,7 @@
     if (state.module === "sales") {
       if (state.salesView === "orders") return "EDI 목록";
       if (state.salesView === "weeks") return "주차별 스케줄 (전 제품)";
-      if (state.salesView === "compare") return "전주·이번주 비교";
+      if (state.salesView === "compare") return "전주·이번주 비교 (제품별)";
       if (state.salesView === "projects") return "프로젝트";
       return "입고처";
     }

@@ -262,6 +262,24 @@ html.boot .app { visibility: hidden; }
   border-left-color: var(--navy);
 }
 
+.grid.compare-excel th,
+.grid.compare-excel td {
+  white-space: nowrap;
+}
+.grid.compare-excel th.compare-pn {
+  text-align: center;
+  background: #e8eef4;
+}
+.grid.compare-excel th.compare-loc {
+  text-align: center;
+  font-weight: 600;
+  color: #3a5164;
+}
+.grid.compare-excel tfoot td {
+  font-weight: 700;
+  background: #f3f7fa;
+}
+
 .stage {
   flex: 1;
   min-width: 0;
