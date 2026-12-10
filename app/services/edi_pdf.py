@@ -64,17 +64,30 @@ def _extract_text(raw: bytes) -> str:
     return "\n".join((page.extract_text() or "") for page in reader.pages)
 
 
+def _monday_of(dt: datetime) -> datetime:
+    """해당 날짜가 속한 주의 월요일(월~일)."""
+    # weekday(): Mon=0 ... Sun=6
+    return dt - timedelta(days=dt.weekday())
+
+
 def _fmt_week_start(dt: datetime) -> str:
-    return dt.strftime("%m/%d/%y")
+    return _monday_of(dt).strftime("%m/%d/%y")
 
 
 def _normalize_week_start(raw: str) -> str:
-    """MM/D/YY · M/DD/YY 등을 MM/DD/YY로 통일."""
+    """MM/D/YY · M/DD/YY 등을 월요일 기준 MM/DD/YY로 통일."""
     text = (raw or "").strip()
     m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2})$", text)
     if not m:
         return text[:20]
-    return f"{int(m.group(1)):02d}/{int(m.group(2)):02d}/{m.group(3)}"
+    year = 2000 + int(m.group(3))
+    month = int(m.group(1))
+    day = int(m.group(2))
+    try:
+        dt = datetime(year, month, day)
+    except ValueError:
+        return f"{month:02d}/{day:02d}/{m.group(3)}"
+    return _monday_of(dt).strftime("%m/%d/%y")
 
 
 def _parse_month_day_year(raw: str) -> datetime | None:

@@ -1211,7 +1211,7 @@
           },
           { key: "ship_to_code", label: "입고처", width: "90px" },
           { key: "ship_to_address", label: "Address" },
-          { key: "part_count", label: "품번", width: "56px", align: "num" },
+          { key: "part_count", label: "품번(개수)", width: "88px", align: "num" },
           { key: "line_count", label: "라인", width: "56px", align: "num" },
           { key: "release_date", label: "Release", width: "90px" },
           { key: "company", label: "회사", width: "140px" }
@@ -1333,7 +1333,7 @@
           return [
             { label: "구분", width: "84px", render: (row) => stateNode(row.change_type) },
             { label: "품번", width: "110px", render: (row) => row.part_number },
-            { label: "주차", width: "90px", render: (row) => row.week_start },
+            { label: "주차", width: "90px", render: (row) => toMondayWeekStart(row.week_start) },
             { label: "이전수량", width: "90px", align: "num", render: (row) => row.before_qty == null ? "" : qty(row.before_qty) },
             { label: "이후수량", width: "90px", align: "num", render: (row) => row.after_qty == null ? "" : qty(row.after_qty) },
             { label: "이전구분", width: "90px", render: (row) => row.before_forecast || "" },
@@ -1345,7 +1345,7 @@
           { label: "품번", width: "110px", render: (row) => row.part_number },
           { label: "품명", render: (row) => row.part_name || "" },
           { label: "PO", width: "100px", render: (row) => row.po_number || "" },
-          { label: "주차시작", width: "90px", render: (row) => row.week_start },
+          { label: "주차시작", width: "90px", render: (row) => toMondayWeekStart(row.week_start) },
           { label: "구분", width: "84px", render: (row) => stateNode(row.forecast_type || "Planning") },
           { label: "수량", width: "84px", align: "num", render: (row) => qty(row.qty) }
         ];
@@ -3766,14 +3766,29 @@
     return String(fallback || code || "").trim();
   }
 
+  function productNameByCode(code, fallback) {
+    const key = String(code || "").trim().toUpperCase();
+    if (key) {
+      const product = data.products.find((row) => !row.draft && String(row.code || "").toUpperCase() === key);
+      if (product && String(product.name || "").trim()) return String(product.name).trim();
+    }
+    return String(fallback || "").trim();
+  }
+
   function ediWeekBoard() {
     const sig = ediWeekBoardSig();
     if (data._ediWeekBoard && data._ediWeekBoard.sig === sig) return data._ediWeekBoard;
     const minWeekMs = currentWeekStartMs();
-    const orders = data.salesOrders
-      .filter((row) => !row.draft && row.doc_no)
+    // 저장 전 초안 제외 + 입고처별 최신 등록본만 사용 (이전 릴리즈 잔여 주차 혼입 방지)
+    const latestByShip = new Map();
+    data.salesOrders
+      .filter((row) => !row.draft && String(row.doc_no || "").trim())
       .slice()
-      .sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
+      .sort((a, b) => Number(a.id || 0) - Number(b.id || 0))
+      .forEach((order) => {
+        latestByShip.set(order.ship_to_code || "", order);
+      });
+    const orders = Array.from(latestByShip.values());
     const partMap = new Map();
     const weekSet = new Set();
     orders.forEach((order) => {
@@ -3781,17 +3796,18 @@
       const shipName = shipToLocationName(ship, order.ship_to_address || "");
       (order.lines || []).forEach((line) => {
         const part = String(line.part_number || "").trim();
-        const week = normalizeWeekStart(line.week_start || "");
+        const week = toMondayWeekStart(line.week_start || "");
         if (!part || !week) return;
         // 지난 주차 제외 (이번 주 월요일 미만)
         if (parseWeekStart(week) < minWeekMs) return;
         weekSet.add(week);
         const key = part + "\t" + ship;
+        const partName = productNameByCode(part, line.part_name || "");
         let row = partMap.get(key);
         if (!row) {
           row = {
             part_number: part,
-            part_name: line.part_name || "",
+            part_name: partName,
             ship_to_code: ship,
             ship_to_name: shipName,
             ship_to_address: order.ship_to_address || "",
@@ -3800,17 +3816,13 @@
             weekQty: {}
           };
           partMap.set(key, row);
-        } else {
-          row.doc_no = order.doc_no;
-          row.company = order.company || row.company;
-          row.ship_to_address = order.ship_to_address || row.ship_to_address;
-          row.ship_to_name = shipToLocationName(ship, row.ship_to_address || shipName);
-          if (line.part_name) row.part_name = line.part_name;
+        } else if (partName) {
+          row.part_name = partName;
         }
-        // 동일 입고처·품번은 최신 EDI 문서 값으로 덮어씀
+        const prev = row.weekQty[week];
         row.weekQty[week] = {
-          qty: Number(line.qty || 0),
-          forecast_type: line.forecast_type || ""
+          qty: Number(line.qty || 0) + (prev ? Number(prev.qty || 0) : 0),
+          forecast_type: line.forecast_type || (prev && prev.forecast_type) || ""
         };
       });
     });
@@ -3952,14 +3964,15 @@
         if (!order) return map;
         (order.lines || []).forEach((line) => {
           const part = String(line.part_number || "").trim();
-          const week = normalizeWeekStart(line.week_start || "");
+          const week = toMondayWeekStart(line.week_start || "");
           if (!part || !week) return;
           const weekMs = parseWeekStart(week);
           if (weekMs !== lastWeekMs && weekMs !== thisWeekMs) return;
           const key = part + "\t" + week;
-          const row = map.get(key) || { qty: 0, part_name: line.part_name || "" };
+          const row = map.get(key) || { qty: 0, part_name: productNameByCode(part, line.part_name || "") };
           row.qty += Number(line.qty || 0);
-          if (line.part_name) row.part_name = line.part_name;
+          const partName = productNameByCode(part, line.part_name || "");
+          if (partName) row.part_name = partName;
           map.set(key, row);
         });
         return map;
@@ -4269,6 +4282,16 @@
     const m = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
     if (!m) return 0;
     return Date.UTC(2000 + Number(m[3]), Number(m[1]) - 1, Number(m[2]));
+  }
+
+  function toMondayWeekStart(raw) {
+    // 어떤 요일이든 그 주(월~일)의 월요일로 맞춤
+    const ms = parseWeekStart(raw);
+    if (!ms) return normalizeWeekStart(raw);
+    const d = new Date(ms);
+    const day = d.getUTCDay(); // 0=일
+    const offset = day === 0 ? -6 : 1 - day;
+    return formatWeekStartMs(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + offset));
   }
 
   function setSalesOrderLineView(view) {

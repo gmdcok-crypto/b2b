@@ -404,10 +404,27 @@ def ensure_location_from_release(db: Session, *, code: str, address: str, loc_ty
     row.use_status = "사용"
 
 
-def line_public(row: SalesOrderLine) -> dict:
+def product_name_by_code(db: Session) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for row in db.scalars(select(Product)).all():
+        code = (row.code or "").strip().upper()
+        name = (row.name or "").strip()
+        if code and name:
+            names[code] = name
+    return names
+
+
+def matched_part_name(part_number: str, fallback: str = "", names: dict[str, str] | None = None) -> str:
+    key = (part_number or "").strip().upper()
+    if names and key and names.get(key):
+        return names[key]
+    return (fallback or "").strip()
+
+
+def line_public(row: SalesOrderLine, product_names: dict[str, str] | None = None) -> dict:
     return {
         "part_number": row.part_number,
-        "part_name": row.part_name or "",
+        "part_name": matched_part_name(row.part_number, row.part_name or "", product_names),
         "po_number": row.po_number or "",
         "week_start": row.week_start,
         "forecast_type": row.forecast_type or "Planning",
@@ -433,6 +450,7 @@ def release_public(
     company: Company | None,
     lines: list[SalesOrderLine] | None = None,
     changes: list[SalesOrderChange] | None = None,
+    product_names: dict[str, str] | None = None,
 ) -> dict:
     line_rows = lines or []
     return {
@@ -454,7 +472,10 @@ def release_public(
         "created_at": row.created_at.isoformat(sep=" ", timespec="seconds") if row.created_at else "",
         "line_count": len(line_rows),
         "part_count": len({line.part_number for line in line_rows}),
-        "lines": [line_public(line) for line in sorted(line_rows, key=lambda item: (item.part_number, item.week_start))],
+        "lines": [
+            line_public(line, product_names)
+            for line in sorted(line_rows, key=lambda item: (item.part_number, item.week_start))
+        ],
         "changes": [change_public(change) for change in (changes or [])],
     }
 
@@ -532,13 +553,19 @@ def list_sales_orders(
     require_buyer(authorization)
     ensure_companies(db)
     companies = {row.id: row for row in db.scalars(select(Company)).all()}
+    product_names = product_name_by_code(db)
     releases = list(db.scalars(select(SalesOrderRelease).order_by(SalesOrderRelease.id.desc())).all())
     lines = list(db.scalars(select(SalesOrderLine)).all())
     by_release: dict[int, list[SalesOrderLine]] = {}
     for line in lines:
         by_release.setdefault(line.release_id, []).append(line)
     return [
-        release_public(row, companies.get(row.company_id) if row.company_id else None, by_release.get(row.id, []))
+        release_public(
+            row,
+            companies.get(row.company_id) if row.company_id else None,
+            by_release.get(row.id, []),
+            product_names=product_names,
+        )
         for row in releases
     ]
 
@@ -556,7 +583,7 @@ def get_sales_order(
     company = db.get(Company, row.company_id) if row.company_id else None
     lines = list(db.scalars(select(SalesOrderLine).where(SalesOrderLine.release_id == row.id)).all())
     changes = list(db.scalars(select(SalesOrderChange).where(SalesOrderChange.to_release_id == row.id)).all())
-    return release_public(row, company, lines, changes)
+    return release_public(row, company, lines, changes, product_names=product_name_by_code(db))
 
 
 @router.post("/sales-orders/upload", status_code=201)
@@ -571,11 +598,12 @@ async def upload_sales_order(
     ensure_companies(db)
     original, stored, _content_type, _size, raw = await save_edi_pdf(file)
     parsed = parse_edi_sales_pdf(raw)
-    products = {row.code.upper(): row for row in db.scalars(select(Product)).all()}
+    products = {(row.code or "").strip().upper(): row for row in db.scalars(select(Product)).all() if (row.code or "").strip()}
+    product_names = {code: (row.name or "").strip() for code, row in products.items() if (row.name or "").strip()}
     for item in parsed["lines"]:
-        prod = products.get((item.get("part_number") or "").upper())
-        if prod is not None and not (item.get("part_name") or "").strip():
-            item["part_name"] = prod.name
+        # EDI 품번 = 제품코드 매칭 시 제품정보 제품명 사용
+        matched = matched_part_name(item.get("part_number") or "", item.get("part_name") or "", product_names)
+        item["part_name"] = matched
     company = guess_company_for_release(db, parsed)
 
     ensure_location_from_release(
@@ -658,7 +686,10 @@ async def upload_sales_order(
     company = db.get(Company, release.company_id) if release.company_id else None
     lines = list(db.scalars(select(SalesOrderLine).where(SalesOrderLine.release_id == release.id)).all())
     change_rows = list(db.scalars(select(SalesOrderChange).where(SalesOrderChange.to_release_id == release.id)).all())
-    return {"record": release_public(release, company, lines, change_rows), "audit": audit_public(audit)}
+    return {
+        "record": release_public(release, company, lines, change_rows, product_names=product_names),
+        "audit": audit_public(audit),
+    }
 
 
 @router.delete("/sales-orders/{doc_no}")
