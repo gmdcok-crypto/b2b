@@ -3936,10 +3936,10 @@
   function ediCompareBoard() {
     const sig = ediCompareBoardSig();
     if (data._ediCompareBoard && data._ediCompareBoard.sig === sig) return data._ediCompareBoard;
-    // 비교 표는 지난주·이번주 주차만
+    // 지난주·이번주 + 이번주 이후, 모두 월요일 기준 주차
     const thisWeekMs = currentWeekStartMs();
     const lastWeekMs = thisWeekMs - 7 * 24 * 60 * 60 * 1000;
-    const weeks = [formatWeekStartMs(lastWeekMs), formatWeekStartMs(thisWeekMs)];
+    const weekSet = new Set([formatWeekStartMs(lastWeekMs), formatWeekStartMs(thisWeekMs)]);
     const byShip = new Map();
     data.salesOrders
       .filter((row) => !row.draft && row.doc_no)
@@ -3967,7 +3967,9 @@
           const week = toMondayWeekStart(line.week_start || "");
           if (!part || !week) return;
           const weekMs = parseWeekStart(week);
-          if (weekMs !== lastWeekMs && weekMs !== thisWeekMs) return;
+          // 지난주 미만(더 과거)만 제외 → 지난주·이번주·이후 포함
+          if (weekMs < lastWeekMs) return;
+          weekSet.add(week);
           const key = part + "\t" + week;
           const row = map.get(key) || { qty: 0, part_name: productNameByCode(part, line.part_name || "") };
           row.qty += Number(line.qty || 0);
@@ -3986,7 +3988,15 @@
         const key = part + "|" + ship;
         let hasChange = false;
         const partCells = {};
-        weeks.forEach((week) => {
+        const localWeeks = new Set();
+        prevMap.forEach((_v, mapKey) => {
+          if (mapKey.startsWith(part + "\t")) localWeeks.add(mapKey.split("\t")[1]);
+        });
+        currMap.forEach((_v, mapKey) => {
+          if (mapKey.startsWith(part + "\t")) localWeeks.add(mapKey.split("\t")[1]);
+        });
+        // 지난주·이번주는 데이터 없어도 행에 포함되도록 전역 weeks에서 채움
+        Array.from(localWeeks).forEach((week) => {
           const mapKey = part + "\t" + week;
           const p = prevMap.get(mapKey);
           const c = currMap.get(mapKey);
@@ -4001,12 +4011,13 @@
           };
         });
         const partName = (() => {
-          for (let i = 0; i < weeks.length; i += 1) {
-            const mapKey = part + "\t" + weeks[i];
+          const weeksLocal = Array.from(localWeeks);
+          for (let i = 0; i < weeksLocal.length; i += 1) {
+            const mapKey = part + "\t" + weeksLocal[i];
             const hit = currMap.get(mapKey) || prevMap.get(mapKey);
             if (hit && hit.part_name) return hit.part_name;
           }
-          return "";
+          return productNameByCode(part, "");
         })();
         products.push({
           key: key,
@@ -4025,6 +4036,7 @@
       });
     });
 
+    const weeks = Array.from(weekSet).sort((a, b) => parseWeekStart(a) - parseWeekStart(b));
     products.sort((a, b) => {
       const partCmp = a.part_number.localeCompare(b.part_number);
       if (partCmp) return partCmp;
