@@ -3846,20 +3846,22 @@
   }
 
   function buildCompareExcelTable(board, products) {
+    const qtyColPx = 76;
+    const weekColPx = 90;
     const table = el("table", { class: "grid compare-excel" });
-    table.style.minWidth = String(90 + products.length * 210) + "px";
+    table.style.minWidth = String(weekColPx + products.length * qtyColPx * 3) + "px";
     const colgroup = el("colgroup");
-    colgroup.append(el("col", { style: "width:90px" }));
+    colgroup.append(el("col", { class: "compare-week" }));
     products.forEach(() => {
-      colgroup.append(el("col", { style: "width:70px" }));
-      colgroup.append(el("col", { style: "width:70px" }));
-      colgroup.append(el("col", { style: "width:70px" }));
+      colgroup.append(el("col", { class: "compare-qty" }));
+      colgroup.append(el("col", { class: "compare-qty" }));
+      colgroup.append(el("col", { class: "compare-qty" }));
     });
     table.append(colgroup);
 
     const head = el("thead");
     const rowPn = el("tr");
-    rowPn.append(el("th", { rowspan: "3" }, "Week"));
+    rowPn.append(el("th", { rowspan: "3", class: "compare-week" }, "Week"));
     products.forEach((product) => {
       const label = (product.part_name ? product.part_name + " " : "") + "PN " + product.part_number;
       rowPn.append(el("th", { colspan: "3", class: "compare-pn" }, label));
@@ -3874,9 +3876,9 @@
 
     const rowDate = el("tr");
     products.forEach((product) => {
-      rowDate.append(el("th", { class: "num" }, product.prev_date || "전주"));
-      rowDate.append(el("th", { class: "num" }, product.curr_date || "이번주"));
-      rowDate.append(el("th", { class: "num" }, "차이"));
+      rowDate.append(el("th", { class: "num compare-qty" }, product.prev_date || "전주"));
+      rowDate.append(el("th", { class: "num compare-qty" }, product.curr_date || "이번주"));
+      rowDate.append(el("th", { class: "num compare-qty" }, "차이"));
     });
     head.append(rowDate);
     table.append(head);
@@ -3885,7 +3887,7 @@
     const totals = products.map(() => ({ prev: 0, curr: 0, diff: 0 }));
     board.weeks.forEach((week) => {
       const tr = el("tr");
-      tr.append(el("td", {}, week));
+      tr.append(el("td", { class: "compare-week" }, week));
       products.forEach((product, index) => {
         const cell = (board.cells[product.key] && board.cells[product.key][week]) || {};
         const prevQty = cell.prev_qty;
@@ -3894,9 +3896,9 @@
         if (prevQty != null) totals[index].prev += Number(prevQty);
         if (currQty != null) totals[index].curr += Number(currQty);
         totals[index].diff += diff;
-        const diffClass = diff > 0 ? "num state ok" : diff < 0 ? "num state stop" : "num";
-        tr.append(el("td", { class: "num" }, compareQtyText(prevQty)));
-        tr.append(el("td", { class: "num" }, compareQtyText(currQty)));
+        const diffClass = "num compare-qty" + (diff > 0 ? " state ok" : diff < 0 ? " state stop" : "");
+        tr.append(el("td", { class: "num compare-qty" }, compareQtyText(prevQty)));
+        tr.append(el("td", { class: "num compare-qty" }, compareQtyText(currQty)));
         tr.append(el("td", { class: diffClass }, diff === 0 && prevQty == null && currQty == null ? "" : ((diff > 0 ? "+" : "") + qty(diff))));
       });
       body.append(tr);
@@ -3905,11 +3907,11 @@
 
     const foot = el("tfoot");
     const sum = el("tr");
-    sum.append(el("td", {}, "합계"));
+    sum.append(el("td", { class: "compare-week" }, "합계"));
     totals.forEach((total) => {
-      const diffClass = total.diff > 0 ? "num state ok" : total.diff < 0 ? "num state stop" : "num";
-      sum.append(el("td", { class: "num" }, qty(total.prev)));
-      sum.append(el("td", { class: "num" }, qty(total.curr)));
+      const diffClass = "num compare-qty" + (total.diff > 0 ? " state ok" : total.diff < 0 ? " state stop" : "");
+      sum.append(el("td", { class: "num compare-qty" }, qty(total.prev)));
+      sum.append(el("td", { class: "num compare-qty" }, qty(total.curr)));
       sum.append(el("td", { class: diffClass }, (total.diff > 0 ? "+" : "") + qty(total.diff)));
     });
     foot.append(sum);

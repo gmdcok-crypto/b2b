@@ -262,9 +262,31 @@ html.boot .app { visibility: hidden; }
   border-left-color: var(--navy);
 }
 
+.grid.compare-excel {
+  table-layout: fixed;
+  width: max-content;
+  min-width: 100%;
+}
 .grid.compare-excel th,
 .grid.compare-excel td {
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+}
+.grid.compare-excel col.compare-week,
+.grid.compare-excel th.compare-week,
+.grid.compare-excel td.compare-week {
+  width: 90px;
+  min-width: 90px;
+  max-width: 90px;
+}
+.grid.compare-excel col.compare-qty,
+.grid.compare-excel th.compare-qty,
+.grid.compare-excel td.compare-qty {
+  width: 76px;
+  min-width: 76px;
+  max-width: 76px;
 }
 .grid.compare-excel th.compare-pn {
   text-align: center;
