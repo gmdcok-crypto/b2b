@@ -319,13 +319,13 @@
           run: () => setSalesView("projects")
         },
         {
-          label: "수주",
+          label: "EDI",
           kind: onOrders ? "primary" : "",
           run: () => setSalesView("orders")
         },
         "|",
         {
-          label: onOrders ? "수주등록" : "신규",
+          label: onOrders ? "EDI등록" : "신규",
           run: () => (onOrders ? newSalesOrder() : onProjects ? newProject() : newLocation())
         },
         {
@@ -1056,7 +1056,7 @@
     if (state.module === "sales") {
       if (state.salesView === "orders") {
         return [
-          { key: "doc_no", label: "문서번호", width: "100px" },
+          { key: "doc_no", label: "문서번호", width: "120px" },
           { key: "ship_to_code", label: "입고처", width: "90px" },
           { key: "ship_to_address", label: "Address" },
           { key: "part_count", label: "품번", width: "56px", align: "num" },
@@ -3046,10 +3046,10 @@
     else if (state.module === "audit") text = "변경 이력";
     else if (record && state.module === "sales") {
       text = state.salesView === "orders"
-        ? ((record.doc_no || "신규") + " 수주")
+        ? ((record.doc_no || "신규") + " EDI")
         : ((record.code || "신규") + (state.salesView === "projects" ? " 프로젝트" : " 입고처"));
     }
-    else if (state.module === "sales") text = state.salesView === "orders" ? "수주" : state.salesView === "projects" ? "프로젝트" : "입고처";
+    else if (state.module === "sales") text = state.salesView === "orders" ? "EDI" : state.salesView === "projects" ? "프로젝트" : "입고처";
     tab.replaceChildren(el("span", {}, text));
   }
 
@@ -3800,7 +3800,7 @@
     renderCriteria();
     state.selectedId = order.tempId;
     renderWorkspace();
-    toast("수주등록: Material Release/DELFOR PDF를 선택한 뒤 저장하세요.");
+    toast("EDI등록: Material Release/DELFOR PDF를 선택한 뒤 저장하세요.");
   }
 
   function saveSalesOrder() {
@@ -4217,7 +4217,7 @@
   }
   function listCaption() {
     if (state.module === "sales") {
-      if (state.salesView === "orders") return "수주 목록";
+      if (state.salesView === "orders") return "EDI 목록";
       if (state.salesView === "projects") return "프로젝트";
       return "입고처";
     }
@@ -4225,7 +4225,7 @@
   }
   function detailCaption() {
     if (state.module === "sales") {
-      if (state.salesView === "orders") return "수주 정보";
+      if (state.salesView === "orders") return "EDI 정보";
       if (state.salesView === "projects") return "프로젝트 정보";
       return "입고처 정보";
     }

@@ -64,6 +64,11 @@
 - 입고처관리: Ship To Code·Address 마스터
 - 수주관리
   - 수주등록: Material Release / DMAX·Hengst DELFOR PDF 업로드
+  - 문서번호
+    - GM Material Release: `{연도}G` + Release Number (예: `2026G49`)
+    - DMAX DELFOR: `{연도}D` + Delivery schedule (예: `2026D31`)
+    - Hengst DELFOR: `{연도}H` + Delivery schedule (예: `2026H52`)
+    - 동일 번호 충돌 시 `-{Ship To}` 또는 `-2` 접미
   - 스케줄 표: 품번/주차/Firm·Planning/수량
   - 변경이력: 동일 입고처 직전 릴리즈 대비 신규/삭제/수량변경
 

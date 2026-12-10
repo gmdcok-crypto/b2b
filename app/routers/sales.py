@@ -316,14 +316,62 @@ def delete_sales_project(
     return {"record": None, "audit": audit_public(audit)}
 
 
-def next_sales_order_doc_no(db: Session) -> str:
-    codes = [row.doc_no for row in db.scalars(select(SalesOrderRelease)).all() if row.doc_no.startswith("SO-")]
-    max_num = 0
-    for code in codes:
-        tail = code[3:]
-        if tail.isdigit():
-            max_num = max(max_num, int(tail))
-    return f"SO-{max_num + 1:04d}"
+def _sales_order_year(parsed: dict) -> str:
+    """릴리즈일·오늘 기준 연도 4자리."""
+    raw = (parsed.get("release_date") or "").strip()
+    # MM/DD/YY
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2})$", raw)
+    if m:
+        yy = int(m.group(3))
+        return str(2000 + yy if yy < 100 else yy)
+    m = re.match(r"^(\d{4})", raw)
+    if m:
+        return m.group(1)
+    from app.core.time import today_kst
+
+    return str(today_kst().year)
+
+
+def sales_order_doc_no_from_parsed(parsed: dict) -> str:
+    """문서번호: 2026G{Release} / 2026D{Delivery schedule} / 2026H{Delivery schedule}."""
+    year = _sales_order_year(parsed)
+    seq = re.sub(r"\D", "", str(parsed.get("release_number") or "")) or "0"
+    fmt = (parsed.get("format") or "").lower()
+    if fmt == "dmax_delfor":
+        letter = "D"
+    elif fmt == "hengst_delfor":
+        letter = "H"
+    else:
+        letter = "G"
+    return f"{year}{letter}{seq}"[:20]
+
+
+def next_sales_order_doc_no(db: Session, parsed: dict | None = None) -> str:
+    """파싱 결과 기반 문서번호. 충돌 시 Ship To·일련으로 구분."""
+    if parsed is None:
+        # 하위 호환: 구 SO- 채번
+        codes = [row.doc_no for row in db.scalars(select(SalesOrderRelease)).all() if row.doc_no.startswith("SO-")]
+        max_num = 0
+        for code in codes:
+            tail = code[3:]
+            if tail.isdigit():
+                max_num = max(max_num, int(tail))
+        return f"SO-{max_num + 1:04d}"
+
+    base = sales_order_doc_no_from_parsed(parsed)
+    existing = {row.doc_no.upper() for row in db.scalars(select(SalesOrderRelease)).all()}
+    if base.upper() not in existing:
+        return base
+    ship = re.sub(r"[^A-Z0-9]", "", (parsed.get("ship_to_code") or "").upper())[:8]
+    if ship:
+        candidate = f"{base}-{ship}"[:20]
+        if candidate.upper() not in existing:
+            return candidate
+    for index in range(2, 100):
+        candidate = f"{base}-{index}"[:20]
+        if candidate.upper() not in existing:
+            return candidate
+    raise AppError("conflict", "문서번호를 만들 수 없습니다.")
 
 
 def guess_company_for_release(db: Session, parsed: dict) -> Company | None:
@@ -557,7 +605,7 @@ async def upload_sales_order(
             .limit(1)
         )
 
-    doc_no = next_sales_order_doc_no(db)
+    doc_no = next_sales_order_doc_no(db, parsed)
     release = SalesOrderRelease(
         doc_no=doc_no,
         release_number=parsed["release_number"],
