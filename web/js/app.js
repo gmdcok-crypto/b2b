@@ -29,7 +29,7 @@
     filters: {},
     productView: "info",
     salesView: "locations",
-    compareOnlyDiff: true
+    compareOnlyDiff: false
   };
 
   const $ = (id) => document.getElementById(id);
@@ -151,6 +151,12 @@
     }
     if (state.module === "prices" && name !== "prices") {
       discardPriceDrafts();
+    }
+    if (state.module === "sales" && state.salesView === "orders") {
+      const nextSalesView = name !== "sales"
+        ? null
+        : (options.salesView ? normalizeSalesView(options.salesView) : state.salesView);
+      if (nextSalesView !== "orders") discardSalesOrderDrafts();
     }
     state.module = name;
     state.message = "";
@@ -567,7 +573,8 @@
         products: data.products.filter((row) => row.draft),
         locations: data.locations.filter((row) => row.draft),
         projects: data.projects.filter((row) => row.draft),
-        salesOrders: data.salesOrders.filter((row) => row.draft && row.tempId)
+        // EDI 초안은 목록·재조회에 남기지 않음 (저장 전까지 등록으로 취급하지 않음)
+        salesOrders: []
       };
       data.orders = drafts.orders.concat(orders);
       data.prices = drafts.prices.concat(prices);
@@ -1016,6 +1023,7 @@
   function choose(id, repaintList) {
     if (state.module === "orders") discardOrderDrafts();
     if (state.module === "prices") discardPriceDrafts();
+    if (state.module === "sales" && state.salesView === "orders") discardSalesOrderDrafts(id);
     state.selectedId = id;
     if (repaintList) paintList();
     else markSelected();
@@ -3036,8 +3044,8 @@
     if (state.module === "sales") {
       if (state.salesView === "orders") {
         return data.salesOrders.filter((row) => {
-          // 저장 실패한 빈 잔여행(문서번호 없고 draft도 아님)은 목록에서 제외
-          if (!row.draft && !String(row.doc_no || "").trim()) return false;
+          // 저장 전 초안·문서번호 없는 행은 등록 목록에 넣지 않음
+          if (row.draft || !String(row.doc_no || "").trim()) return false;
           if (filters.company && filters.company !== "전체" && row.company !== filters.company) return false;
           const parts = (row.lines || []).map((line) => line.part_number).join(" ");
           const hay = [row.doc_no, row.ship_to_code, row.ship_to_address, row.original_name, row.company, parts].join(" ");
@@ -3731,6 +3739,13 @@
     return Date.UTC(monday.getFullYear(), monday.getMonth(), monday.getDate());
   }
 
+  function formatWeekStartMs(ms) {
+    const d = new Date(ms);
+    return String(d.getUTCMonth() + 1).padStart(2, "0") + "/"
+      + String(d.getUTCDate()).padStart(2, "0") + "/"
+      + String(d.getUTCFullYear()).slice(-2);
+  }
+
   function ediWeekBoardSig() {
     const locSig = data.locations
       .filter((row) => !row.draft && row.code)
@@ -3905,7 +3920,10 @@
   function ediCompareBoard() {
     const sig = ediCompareBoardSig();
     if (data._ediCompareBoard && data._ediCompareBoard.sig === sig) return data._ediCompareBoard;
-    const minWeekMs = currentWeekStartMs();
+    // 비교 표는 지난주·이번주 주차만
+    const thisWeekMs = currentWeekStartMs();
+    const lastWeekMs = thisWeekMs - 7 * 24 * 60 * 60 * 1000;
+    const weeks = [formatWeekStartMs(lastWeekMs), formatWeekStartMs(thisWeekMs)];
     const byShip = new Map();
     data.salesOrders
       .filter((row) => !row.draft && row.doc_no)
@@ -3919,7 +3937,6 @@
 
     const products = [];
     const cells = {};
-    const weekSet = new Set();
 
     byShip.forEach((list, ship) => {
       const curr = list[list.length - 1];
@@ -3932,8 +3949,9 @@
         (order.lines || []).forEach((line) => {
           const part = String(line.part_number || "").trim();
           const week = normalizeWeekStart(line.week_start || "");
-          if (!part || !week || parseWeekStart(week) < minWeekMs) return;
-          weekSet.add(week);
+          if (!part || !week) return;
+          const weekMs = parseWeekStart(week);
+          if (weekMs !== lastWeekMs && weekMs !== thisWeekMs) return;
           const key = part + "\t" + week;
           const row = map.get(key) || { qty: 0, part_name: line.part_name || "" };
           row.qty += Number(line.qty || 0);
@@ -3951,7 +3969,7 @@
         const key = part + "|" + ship;
         let hasChange = false;
         const partCells = {};
-        weekSet.forEach((week) => {
+        weeks.forEach((week) => {
           const mapKey = part + "\t" + week;
           const p = prevMap.get(mapKey);
           const c = currMap.get(mapKey);
@@ -3966,8 +3984,8 @@
           };
         });
         const partName = (() => {
-          for (const week of weekSet) {
-            const mapKey = part + "\t" + week;
+          for (let i = 0; i < weeks.length; i += 1) {
+            const mapKey = part + "\t" + weeks[i];
             const hit = currMap.get(mapKey) || prevMap.get(mapKey);
             if (hit && hit.part_name) return hit.part_name;
           }
@@ -3990,8 +4008,6 @@
       });
     });
 
-    // weekSet may grow during collect; rebuild product cells for all final weeks
-    const weeks = Array.from(weekSet).sort((a, b) => parseWeekStart(a) - parseWeekStart(b));
     products.sort((a, b) => {
       const partCmp = a.part_number.localeCompare(b.part_number);
       if (partCmp) return partCmp;
@@ -4259,13 +4275,16 @@
     renderCommand();
   }
 
+  function discardSalesOrderDrafts(keepId) {
+    data.salesOrders = data.salesOrders.filter((row) => {
+      if (!row.draft) return true;
+      return keepId && row.tempId === keepId;
+    });
+  }
+
   function newSalesOrder() {
-    const current = selectedSalesOrder();
-    if (current && current.draft) {
-      const input = $("composite").querySelector('.detail-pane input[type="file"]');
-      if (input) input.focus();
-      return;
-    }
+    // 초안은 목록에 안 나오고, 저장 전까지 1건만 오른쪽 입력용으로 유지
+    discardSalesOrderDrafts();
     const order = {
       tempId: "SONEW-" + salesOrderSeq++,
       doc_no: "",
