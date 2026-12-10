@@ -28,7 +28,8 @@
     timer: 0,
     filters: {},
     productView: "info",
-    salesView: "locations"
+    salesView: "locations",
+    compareOnlyDiff: true
   };
 
   const $ = (id) => document.getElementById(id);
@@ -107,6 +108,7 @@
     if (view === "orders") return "orders";
     if (view === "projects") return "projects";
     if (view === "weeks") return "weeks";
+    if (view === "compare") return "compare";
     return "locations";
   }
 
@@ -365,12 +367,32 @@
       const onProjects = state.salesView === "projects";
       const onOrders = state.salesView === "orders";
       const onWeeks = state.salesView === "weeks";
-      const record = onWeeks ? null : onOrders ? selectedSalesOrder() : onProjects ? selectedProject() : selectedLocation();
+      const onCompare = state.salesView === "compare";
+      const record = onWeeks || onCompare ? null : onOrders ? selectedSalesOrder() : onProjects ? selectedProject() : selectedLocation();
       const inUse = !record || record.use !== "중지";
       if (onWeeks) {
         return [
           { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
           "|",
+          { label: "인쇄", enable: () => filtered().length > 0, run: printCurrent }
+        ];
+      }
+      if (onCompare) {
+        return [
+          { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
+          "|",
+          {
+            label: state.compareOnlyDiff ? "전체보기" : "변경만",
+            kind: state.compareOnlyDiff ? "primary" : "",
+            run: () => {
+              state.compareOnlyDiff = !state.compareOnlyDiff;
+              state.selectedId = firstId(filtered());
+              paintList();
+              renderCommand();
+              renderStatus();
+              paintTab();
+            }
+          },
           { label: "인쇄", enable: () => filtered().length > 0, run: printCurrent }
         ];
       }
@@ -557,6 +579,7 @@
       data.projects = drafts.projects.concat(projects || []);
       data.salesOrders = drafts.salesOrders.concat(salesOrders || []).filter((row) => row.draft || String(row.doc_no || "").trim());
       data._ediWeekBoard = null;
+      data._ediCompareBoard = null;
       data.boms = {};
       (boms || []).forEach((row) => {
         if (row && row.product) data.boms[row.product] = row;
@@ -786,10 +809,11 @@
       const onProjects = state.salesView === "projects";
       const onOrders = state.salesView === "orders";
       const onWeeks = state.salesView === "weeks";
-      if (onOrders || onWeeks) {
+      const onCompare = state.salesView === "compare";
+      if (onOrders || onWeeks || onCompare) {
         box.append(
           field("회사", select("company", ["전체", ...companyNames], "전체")),
-          field("검색", searchInput("q", onWeeks ? "품번, 품명, 입고처, 회사" : "문서번호, 입고처, 파일명, 품번"))
+          field("검색", searchInput("q", onCompare ? "품번, 품명, 입고처, 주차" : onWeeks ? "품번, 품명, 입고처, 회사" : "문서번호, 입고처, 파일명, 품번"))
         );
       } else {
         box.append(
@@ -838,7 +862,7 @@
       paintTab();
       return;
     }
-    if (state.module === "sales" && state.salesView === "weeks") {
+    if (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare")) {
       const list = pane("list-pane week-board-pane", listCaption(), "list-cap");
       list.style.flexBasis = "100%";
       root.append(list);
@@ -868,11 +892,16 @@
       const weekCount = ediWeekBoard().weeks.length;
       table.style.minWidth = String(420 + weekCount * 72) + "px";
     }
+    if (state.module === "sales" && state.salesView === "compare") {
+      table.style.minWidth = "980px";
+    }
     host.replaceChildren(table);
     const meta = document.querySelector(".list-pane .cap-meta, .audit-pane .cap-meta");
     if (meta) {
       if (state.module === "sales" && state.salesView === "weeks") {
         meta.textContent = "품번 " + rows.length + " · 주차 " + ediWeekBoard().weeks.length;
+      } else if (state.module === "sales" && state.salesView === "compare") {
+        meta.textContent = rows.length + "건" + (state.compareOnlyDiff ? " (변경만)" : "");
       } else meta.textContent = rows.length + "건";
     }
     const body = host.querySelector("tbody");
@@ -1149,6 +1178,42 @@
           });
         });
         return cols;
+      }
+      if (state.salesView === "compare") {
+        return [
+          { key: "part_number", label: "품번", width: "110px" },
+          { key: "part_name", label: "품명", width: "150px" },
+          { key: "ship_to_name", label: "입고처", width: "160px" },
+          { key: "week_start", label: "주차", width: "90px" },
+          {
+            key: "prev_qty",
+            label: "전주",
+            width: "84px",
+            align: "num",
+            render: (row) => (row.prev_qty == null ? "" : qty(row.prev_qty))
+          },
+          {
+            key: "curr_qty",
+            label: "이번주",
+            width: "84px",
+            align: "num",
+            render: (row) => (row.curr_qty == null ? "" : qty(row.curr_qty))
+          },
+          {
+            key: "diff",
+            label: "차이",
+            width: "84px",
+            align: "num",
+            render: (row) => {
+              if (row.diff == null) return "";
+              const text = (row.diff > 0 ? "+" : "") + qty(row.diff);
+              return el("span", { class: row.diff > 0 ? "state ok" : row.diff < 0 ? "state stop" : "" }, text);
+            }
+          },
+          { key: "change_type", label: "구분", width: "84px", render: (row) => stateNode(row.change_type) },
+          { key: "prev_doc", label: "전주문서", width: "110px" },
+          { key: "curr_doc", label: "이번주문서", width: "110px" }
+        ];
       }
       if (state.salesView === "orders") {
         return [
@@ -1502,7 +1567,7 @@
   }
 
   function isDraftLocationSelected() {
-    if (state.module !== "sales" || state.salesView === "weeks") return false;
+    if (state.module !== "sales" || state.salesView === "weeks" || state.salesView === "compare") return false;
     return !!(
       state.salesView === "orders" ? selectedSalesOrder()?.draft
         : state.salesView === "projects" ? selectedProject()?.draft
@@ -3010,6 +3075,15 @@
           return true;
         });
       }
+      if (state.salesView === "compare") {
+        return ediCompareBoard().rows.filter((row) => {
+          if (state.compareOnlyDiff && row.change_type === "동일") return false;
+          if (filters.company && filters.company !== "전체" && row.company !== filters.company) return false;
+          const hay = [row.part_number, row.part_name, row.ship_to_name, row.ship_to_code, row.week_start, row.change_type, row.prev_doc, row.curr_doc].join(" ");
+          if (filters.q && !hay.toLowerCase().includes(filters.q.toLowerCase())) return false;
+          return true;
+        });
+      }
       const rows = state.salesView === "projects" ? data.projects : data.locations;
       return rows.filter((row) => {
         if (filters.use && filters.use !== "전체" && row.use !== filters.use) return false;
@@ -3159,12 +3233,14 @@
     else if (state.module === "audit") text = "변경 이력";
     else if (record && state.module === "sales") {
       if (state.salesView === "weeks") text = (record.part_number || "") + " 주차별";
+      else if (state.salesView === "compare") text = (record.part_number || "") + " 비교";
       else if (state.salesView === "orders") text = (record.doc_no || "신규") + " EDI";
       else text = (record.code || "신규") + (state.salesView === "projects" ? " 프로젝트" : " 입고처");
     }
     else if (state.module === "sales") {
       text = state.salesView === "orders" ? "EDI"
         : state.salesView === "weeks" ? "주차별"
+        : state.salesView === "compare" ? "비교"
         : state.salesView === "projects" ? "프로젝트" : "입고처";
     }
     tab.replaceChildren(el("span", {}, text));
@@ -3181,6 +3257,7 @@
     else if (record && state.module === "products") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.company || "");
     else if (record && state.module === "sales") {
       if (state.salesView === "weeks") left += "  ·  " + (record.part_number || "") + "  ·  주차 " + ediWeekBoard().weeks.length;
+      else if (state.salesView === "compare") left += "  ·  " + (record.part_number || "") + "  ·  " + (record.change_type || "");
       else if (state.salesView === "orders") left += "  ·  " + (record.doc_no || "신규") + "  ·  " + (record.ship_to_code || record.original_name || "");
       else left += "  ·  " + (record.code || "신규") + "  ·  " + ((state.salesView === "projects" ? record.name : record.address) || "");
     }
@@ -3203,7 +3280,11 @@
     root.replaceChildren();
     if (state.module === "orders" && selectedOrder()) printOrder(root, selectedOrder());
     else {
-      const title = state.module === "sales" && state.salesView === "weeks" ? "EDI 주차별 스케줄" : TITLES[state.module];
+      const title = state.module === "sales" && state.salesView === "weeks"
+        ? "EDI 주차별 스케줄"
+        : state.module === "sales" && state.salesView === "compare"
+          ? "EDI 전주·이번주 비교"
+          : TITLES[state.module];
       printTable(root, title, listColumns(), sortRows(filtered()));
     }
     window.print();
@@ -3628,6 +3709,9 @@
       if (state.salesView === "weeks") {
         return ediWeekBoard().rows.find((row) => rowId(row) === state.selectedId) || null;
       }
+      if (state.salesView === "compare") {
+        return ediCompareBoard().rows.find((row) => rowId(row) === state.selectedId) || null;
+      }
       if (state.salesView === "orders") return selectedSalesOrder();
       if (state.salesView === "projects") return selectedProject();
       return selectedLocation();
@@ -3740,6 +3824,114 @@
     });
     data._ediWeekBoard = { sig: sig, weeks: weeks, rows: rows };
     return data._ediWeekBoard;
+  }
+
+  function ediCompareBoardSig() {
+    return ediWeekBoardSig();
+  }
+
+  function ediCompareBoard() {
+    const sig = ediCompareBoardSig();
+    if (data._ediCompareBoard && data._ediCompareBoard.sig === sig) return data._ediCompareBoard;
+    const minWeekMs = currentWeekStartMs();
+    const byShip = new Map();
+    data.salesOrders
+      .filter((row) => !row.draft && row.doc_no)
+      .slice()
+      .sort((a, b) => Number(a.id || 0) - Number(b.id || 0))
+      .forEach((order) => {
+        const ship = order.ship_to_code || "";
+        if (!byShip.has(ship)) byShip.set(ship, []);
+        byShip.get(ship).push(order);
+      });
+
+    const rows = [];
+    byShip.forEach((list, ship) => {
+      const curr = list[list.length - 1];
+      const prev = list.length > 1 ? list[list.length - 2] : null;
+      const shipName = shipToLocationName(ship, curr.ship_to_address || (prev && prev.ship_to_address) || "");
+      const company = curr.company || (prev && prev.company) || "";
+      const prevMap = new Map();
+      if (prev) {
+        (prev.lines || []).forEach((line) => {
+          const part = String(line.part_number || "").trim();
+          const week = normalizeWeekStart(line.week_start || "");
+          if (!part || !week || parseWeekStart(week) < minWeekMs) return;
+          const key = part + "\t" + week;
+          const existing = prevMap.get(key);
+          if (existing) existing.qty += Number(line.qty || 0);
+          else {
+            prevMap.set(key, {
+              part_number: part,
+              part_name: line.part_name || "",
+              week_start: week,
+              qty: Number(line.qty || 0)
+            });
+          }
+        });
+      }
+      const currMap = new Map();
+      (curr.lines || []).forEach((line) => {
+        const part = String(line.part_number || "").trim();
+        const week = normalizeWeekStart(line.week_start || "");
+        if (!part || !week || parseWeekStart(week) < minWeekMs) return;
+        const key = part + "\t" + week;
+        const existing = currMap.get(key);
+        if (existing) existing.qty += Number(line.qty || 0);
+        else {
+          currMap.set(key, {
+            part_number: part,
+            part_name: line.part_name || "",
+            week_start: week,
+            qty: Number(line.qty || 0)
+          });
+        }
+      });
+      const keys = new Set([...prevMap.keys(), ...currMap.keys()]);
+      keys.forEach((key) => {
+        const p = prevMap.get(key);
+        const c = currMap.get(key);
+        const prevQty = p ? Number(p.qty || 0) : null;
+        const currQty = c ? Number(c.qty || 0) : null;
+        let changeType = "동일";
+        let diff = null;
+        if (prevQty == null && currQty != null) {
+          changeType = "신규";
+          diff = currQty;
+        } else if (prevQty != null && currQty == null) {
+          changeType = "삭제";
+          diff = -prevQty;
+        } else if (prevQty !== currQty) {
+          changeType = "수량변경";
+          diff = currQty - prevQty;
+        } else {
+          diff = 0;
+        }
+        rows.push({
+          part_number: (c || p).part_number,
+          part_name: (c && c.part_name) || (p && p.part_name) || "",
+          ship_to_code: ship,
+          ship_to_name: shipName,
+          company: company,
+          week_start: (c || p).week_start,
+          prev_qty: prevQty,
+          curr_qty: currQty,
+          diff: diff,
+          change_type: changeType,
+          prev_doc: prev ? prev.doc_no : "",
+          curr_doc: curr.doc_no || ""
+        });
+      });
+    });
+    rows.sort((a, b) => {
+      const shipCmp = (a.ship_to_code || "").localeCompare(b.ship_to_code || "");
+      if (shipCmp) return shipCmp;
+      const partCmp = a.part_number.localeCompare(b.part_number);
+      if (partCmp) return partCmp;
+      return parseWeekStart(a.week_start) - parseWeekStart(b.week_start);
+    });
+    data._ediCompareBoard = { sig: sig, rows: rows };
+    return data._ediCompareBoard;
   }
 
   function selectedSalesOrder() {
@@ -4055,6 +4247,7 @@
         return Promise.all([fetchList("/sales-orders"), fetchList("/receiving-locations")]).then(([salesOrders, locations]) => {
           data.salesOrders = (salesOrders || []).slice();
           data._ediWeekBoard = null;
+          data._ediCompareBoard = null;
           const locationDrafts = data.locations.filter((row) => row.draft);
           data.locations = locationDrafts.concat(locations || []);
           state.selectedId = saved.doc_no;
@@ -4078,6 +4271,7 @@
           if (!response.ok) throw new Error(body.message || "수주를 삭제하지 못했습니다.");
           data.salesOrders = data.salesOrders.filter((row) => row !== order);
           data._ediWeekBoard = null;
+          data._ediCompareBoard = null;
           if (body.audit) data.audit.unshift(body.audit);
           state.selectedId = firstId(filtered());
           renderWorkspace();
@@ -4436,6 +4630,9 @@
     if (state.module === "products") return row.draft ? row.tempId : row.code;
     if (state.module === "sales") {
       if (state.salesView === "weeks") return (row.part_number || "") + "|" + (row.ship_to_code || "");
+      if (state.salesView === "compare") {
+        return [row.ship_to_code || "", row.part_number || "", row.week_start || ""].join("|");
+      }
       if (state.salesView === "orders") return row.draft ? row.tempId : row.doc_no;
       return row.draft ? row.tempId : row.code;
     }
@@ -4453,6 +4650,7 @@
     if (state.module === "sales") {
       if (state.salesView === "orders") return "EDI 목록";
       if (state.salesView === "weeks") return "주차별 스케줄 (전 제품)";
+      if (state.salesView === "compare") return "전주·이번주 비교";
       if (state.salesView === "projects") return "프로젝트";
       return "입고처";
     }
@@ -4462,6 +4660,7 @@
     if (state.module === "sales") {
       if (state.salesView === "orders") return "EDI 정보";
       if (state.salesView === "weeks") return "주차별";
+      if (state.salesView === "compare") return "비교";
       if (state.salesView === "projects") return "프로젝트 정보";
       return "입고처 정보";
     }
