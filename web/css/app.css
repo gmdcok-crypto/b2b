@@ -286,24 +286,38 @@ html.boot .app { visibility: hidden; }
 .grid.week-excel col.week-excel-qty,
 .grid.week-excel th.week-excel-qty,
 .grid.week-excel td.week-excel-qty {
-  width: 88px;
-  min-width: 88px;
-  max-width: 88px;
+  width: 140px;
+  min-width: 140px;
+  max-width: 140px;
 }
 .grid.week-excel th.week-excel-pn {
+  width: 140px;
+  min-width: 140px;
+  max-width: 140px;
   text-align: center;
   background: #e8eef4;
   white-space: pre-line;
   line-height: 1.25;
   height: auto;
   min-height: var(--row);
-  padding: 6px 6px;
+  padding: 6px 8px;
   vertical-align: middle;
 }
 .grid.week-excel th.week-excel-loc {
+  width: 140px;
+  min-width: 140px;
+  max-width: 140px;
   text-align: center;
   font-weight: 600;
   color: #3a5164;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.25;
+  height: auto;
+  min-height: var(--row);
+  padding: 6px 8px;
+  vertical-align: middle;
 }
 .grid.week-excel tfoot td {
   font-weight: 700;

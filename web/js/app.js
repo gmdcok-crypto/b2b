@@ -3885,7 +3885,7 @@
 
   function buildWeekExcelTable(board, products) {
     // 해외출하 스케줄 엑셀 양식: 주차 행 × 품번(고객사) 열
-    const qtyColPx = 88;
+    const qtyColPx = 140;
     const weekColPx = 110;
     const table = el("table", { class: "grid week-excel" });
     table.style.width = String(weekColPx + products.length * qtyColPx) + "px";
