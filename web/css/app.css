@@ -262,11 +262,52 @@ html.boot .app { visibility: hidden; }
   border-left-color: var(--navy);
 }
 
+.grid.week-excel,
 .grid.compare-excel {
   table-layout: fixed;
   /* 100% 확장을 막아야 제품명 길이에 따라 제품별 컬럼 폭이 달라지지 않음 */
   width: auto;
   max-width: none;
+}
+.grid.week-excel th,
+.grid.week-excel td {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+}
+.grid.week-excel col.week-excel-week,
+.grid.week-excel th.week-excel-week,
+.grid.week-excel td.week-excel-week {
+  width: 110px;
+  min-width: 110px;
+  max-width: 110px;
+}
+.grid.week-excel col.week-excel-qty,
+.grid.week-excel th.week-excel-qty,
+.grid.week-excel td.week-excel-qty {
+  width: 88px;
+  min-width: 88px;
+  max-width: 88px;
+}
+.grid.week-excel th.week-excel-pn {
+  text-align: center;
+  background: #e8eef4;
+  white-space: pre-line;
+  line-height: 1.25;
+  height: auto;
+  min-height: var(--row);
+  padding: 6px 6px;
+  vertical-align: middle;
+}
+.grid.week-excel th.week-excel-loc {
+  text-align: center;
+  font-weight: 600;
+  color: #3a5164;
+}
+.grid.week-excel tfoot td {
+  font-weight: 700;
+  background: #f3f7fa;
 }
 .grid.compare-excel th,
 .grid.compare-excel td {

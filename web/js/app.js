@@ -904,20 +904,28 @@
       paintTab();
       return;
     }
+    if (state.module === "sales" && state.salesView === "weeks") {
+      const board = ediWeekBoard();
+      const products = filtered();
+      const table = buildWeekExcelTable(board, products);
+      host.replaceChildren(table);
+      const meta = document.querySelector(".list-pane .cap-meta, .audit-pane .cap-meta");
+      if (meta) {
+        meta.textContent = "품번 " + products.length + " · 주차 " + board.weeks.length;
+      }
+      host.onclick = null;
+      host.onkeydown = null;
+      paintTab();
+      return;
+    }
     const rows = sortRows(filtered());
     const columns = listColumns();
     const table = gridTable(columns, rows, true);
     if (state.module === "vendors") table.style.minWidth = "880px";
-    if (state.module === "sales" && state.salesView === "weeks") {
-      const weekCount = ediWeekBoard().weeks.length;
-      table.style.minWidth = String(420 + weekCount * 72) + "px";
-    }
     host.replaceChildren(table);
     const meta = document.querySelector(".list-pane .cap-meta, .audit-pane .cap-meta");
     if (meta) {
-      if (state.module === "sales" && state.salesView === "weeks") {
-        meta.textContent = "품번 " + rows.length + " · 주차 " + ediWeekBoard().weeks.length;
-      } else meta.textContent = rows.length + "건";
+      meta.textContent = rows.length + "건";
     }
     const body = host.querySelector("tbody");
     body.addEventListener("click", (event) => {
@@ -3272,11 +3280,20 @@
         )
       );
       root.append(buildCompareExcelTable(board, products));
+    } else if (state.module === "sales" && state.salesView === "weeks") {
+      root.append(el("h1", {}, "해외 수출품 출하 스케줄"));
+      const board = ediWeekBoard();
+      const products = filtered();
+      root.append(
+        el(
+          "div",
+          { class: "print-meta" },
+          el("span", {}, "품번 " + products.length + " · 주차 " + board.weeks.length)
+        )
+      );
+      root.append(buildWeekExcelTable(board, products));
     } else {
-      const title = state.module === "sales" && state.salesView === "weeks"
-        ? "EDI 주차별 스케줄"
-        : TITLES[state.module];
-      printTable(root, title, listColumns(), sortRows(filtered()));
+      printTable(root, TITLES[state.module], listColumns(), sortRows(filtered()));
     }
     window.print();
   }
@@ -3855,6 +3872,79 @@
   function compareQtyText(value) {
     if (value == null || value === "") return "";
     return qty(value);
+  }
+
+  function formatWeekIso(week) {
+    const ms = parseWeekStart(toMondayWeekStart(week));
+    if (!ms) return week || "";
+    const d = new Date(ms);
+    return d.getUTCFullYear() + "-"
+      + String(d.getUTCMonth() + 1).padStart(2, "0") + "-"
+      + String(d.getUTCDate()).padStart(2, "0");
+  }
+
+  function buildWeekExcelTable(board, products) {
+    // 해외출하 스케줄 엑셀 양식: 주차 행 × 품번(고객사) 열
+    const qtyColPx = 88;
+    const weekColPx = 110;
+    const table = el("table", { class: "grid week-excel" });
+    table.style.width = String(weekColPx + products.length * qtyColPx) + "px";
+    const colgroup = el("colgroup");
+    colgroup.append(el("col", { class: "week-excel-week", style: "width:" + weekColPx + "px" }));
+    products.forEach(() => {
+      colgroup.append(el("col", { class: "week-excel-qty", style: "width:" + qtyColPx + "px" }));
+    });
+    table.append(colgroup);
+
+    const head = el("thead");
+    const rowPn = el("tr");
+    rowPn.append(el("th", { class: "week-excel-week" }, "품번"));
+    products.forEach((product) => {
+      const label = "PN " + product.part_number
+        + (product.part_name ? "\n(" + product.part_name + ")" : "");
+      rowPn.append(el("th", { class: "week-excel-pn" }, label));
+    });
+    head.append(rowPn);
+
+    const rowCust = el("tr");
+    rowCust.append(el("th", { class: "week-excel-week" }, "고객사"));
+    products.forEach((product) => {
+      rowCust.append(el("th", { class: "week-excel-loc" }, product.ship_to_name || product.ship_to_code || product.company || ""));
+    });
+    head.append(rowCust);
+
+    const rowQty = el("tr");
+    rowQty.append(el("th", { class: "week-excel-week" }, "Week(주차)"));
+    products.forEach(() => {
+      rowQty.append(el("th", { class: "num week-excel-qty" }, "수량"));
+    });
+    head.append(rowQty);
+    table.append(head);
+
+    const body = el("tbody");
+    const totals = products.map(() => 0);
+    (board.weeks || []).forEach((week) => {
+      const tr = el("tr");
+      tr.append(el("td", { class: "week-excel-week" }, formatWeekIso(week)));
+      products.forEach((product, index) => {
+        const cell = product.weekQty && product.weekQty[week];
+        const value = cell ? Number(cell.qty || 0) : 0;
+        if (value) totals[index] += value;
+        tr.append(el("td", { class: "num week-excel-qty" }, value ? qty(value) : ""));
+      });
+      body.append(tr);
+    });
+    table.append(body);
+
+    const foot = el("tfoot");
+    const sum = el("tr");
+    sum.append(el("td", { class: "week-excel-week" }, "합계"));
+    totals.forEach((total) => {
+      sum.append(el("td", { class: "num week-excel-qty" }, total ? qty(total) : ""));
+    });
+    foot.append(sum);
+    table.append(foot);
+    return table;
   }
 
   function buildCompareExcelTable(board, products) {
