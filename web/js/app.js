@@ -3800,7 +3800,7 @@
     renderCriteria();
     state.selectedId = order.tempId;
     renderWorkspace();
-    toast("수주등록: Material Release PDF를 선택한 뒤 저장하세요.");
+    toast("수주등록: Material Release/DELFOR PDF를 선택한 뒤 저장하세요.");
   }
 
   function saveSalesOrder() {
@@ -4165,7 +4165,7 @@
     if (state.module === "sales") {
       if (state.salesView === "orders") {
         if (record.draft) {
-          return [{ note: "GM Material Release PDF를 선택한 뒤 저장하면 수주 스케줄 테이블이 등록됩니다." }];
+          return [{ note: "GM Material Release 또는 DMAX/Hengst DELFOR PDF를 선택한 뒤 저장하면 수주 스케줄이 등록됩니다." }];
         }
         if (record._lineView === "changes") return record.changes || [];
         return record.lines || [];

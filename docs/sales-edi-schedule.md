@@ -5,17 +5,25 @@
 - 매주 갱신되는 PDF의 **변경 이력**을 남겨, 이전 주차 대비 수량·품번·입고처 변화를 추적한다.
 
 ## 입력 문서
-- 유형: GM Material Release PDF (주 1회 업데이트)
+- 유형
+  - GM Material Release PDF
+  - DMAX DELFOR (Delivery Forecast)
+  - Hengst DELFOR
 - 예시
   - GMS: `GMM_EDU_Ramos_Arizpe__GMS-eMobility_261130_PD_2.pdf` (Ship To `23016` Ramos)
   - GST: `GMM_SLP__PN25205335_261130_GS_TECH.pdf` (Ship To `23773` San Luis Potosi, PN `25205335`)
+  - DMAX: Buyer's item number → 품번, Discrete quantity Start Date → 주차시작일
+  - Hengst: Item Number → 품번(매핑 적용), Date −60일 → 주차시작일
+- Hengst 품번 매핑
+  - `1438602356` → `40009430`
+  - `1438602069` → `40009429`
 - 핵심 추출 항목
-  - 제품코드 (`Part Number`)
+  - 제품코드 (`Part Number` / Buyer's item number / Item Number)
   - 품명
   - 입고처 (`Ship To` Code·Address)
   - Material Issuer / Ship From
   - PO
-  - 주차별 수량 (`W - Week`, Firm/Planning)
+  - 주차별 수량 (Material Release: `W - Week` / DELFOR: Discrete quantity)
 
 ## 현재 DB 반영(마스터)
 - 입고처
@@ -55,7 +63,7 @@
 - 프로젝트관리: 스케줄 헤더의 프로젝트명 마스터
 - 입고처관리: Ship To Code·Address 마스터
 - 수주관리
-  - 수주등록: Material Release PDF 업로드
+  - 수주등록: Material Release / DMAX·Hengst DELFOR PDF 업로드
   - 스케줄 표: 품번/주차/Firm·Planning/수량
   - 변경이력: 동일 입고처 직전 릴리즈 대비 신규/삭제/수량변경
 

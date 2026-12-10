@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.tokens import require_buyer
-from app.models.product import Company
+from app.models.product import Company, Product
 from app.models.sales import (
     ReceivingLocation,
     SalesOrderChange,
@@ -23,7 +23,7 @@ from app.routers.products import ensure_companies, find_company
 from app.routers.suppliers import db_session
 from app.routers.trade import clean_use
 from app.services.audit import actor_name, add_audit, audit_public
-from app.services.edi_pdf import parse_material_release_pdf
+from app.services.edi_pdf import parse_edi_sales_pdf
 from app.services.uploads import save_edi_pdf
 
 router = APIRouter(tags=["sales"])
@@ -327,10 +327,17 @@ def next_sales_order_doc_no(db: Session) -> str:
 
 
 def guess_company_for_release(db: Session, parsed: dict) -> Company | None:
-    ship_from = (parsed.get("ship_from_name") or "").upper()
-    if "GMS" in ship_from or "E-MOBILITY" in ship_from or "EMOBILITY" in ship_from:
+    blob = " ".join(
+        [
+            str(parsed.get("ship_from_name") or ""),
+            str(parsed.get("ship_from_code") or ""),
+            str(parsed.get("ship_to_address") or ""),
+            str(parsed.get("format") or ""),
+        ]
+    ).upper()
+    if "GMS" in blob or "E-MOBILITY" in blob or "EMOBILITY" in blob or "DMAX" in blob or "HENGST" in blob:
         return db.scalar(select(Company).where(Company.code == "GMS"))
-    if "GS TECH" in ship_from or "GST" in ship_from or "지에스" in ship_from:
+    if "GS TECH" in blob or "GST" in blob or "지에스" in blob:
         return db.scalar(select(Company).where(Company.code == "GST"))
     return db.scalar(select(Company).where(Company.code == "GMS"))
 
@@ -515,7 +522,12 @@ async def upload_sales_order(
     require_buyer(authorization)
     ensure_companies(db)
     original, stored, _content_type, _size, raw = await save_edi_pdf(file)
-    parsed = parse_material_release_pdf(raw)
+    parsed = parse_edi_sales_pdf(raw)
+    products = {row.code.upper(): row for row in db.scalars(select(Product)).all()}
+    for item in parsed["lines"]:
+        prod = products.get((item.get("part_number") or "").upper())
+        if prod is not None and not (item.get("part_name") or "").strip():
+            item["part_name"] = prod.name
     company = guess_company_for_release(db, parsed)
 
     ensure_location_from_release(
