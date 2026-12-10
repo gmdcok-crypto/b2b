@@ -264,8 +264,9 @@ html.boot .app { visibility: hidden; }
 
 .grid.compare-excel {
   table-layout: fixed;
-  width: max-content;
-  min-width: 100%;
+  /* 100% 확장을 막아야 제품명 길이에 따라 제품별 컬럼 폭이 달라지지 않음 */
+  width: auto;
+  max-width: none;
 }
 .grid.compare-excel th,
 .grid.compare-excel td {
@@ -288,12 +289,20 @@ html.boot .app { visibility: hidden; }
   min-width: 76px;
   max-width: 76px;
 }
-.grid.compare-excel th.compare-pn {
+.grid.compare-excel th.compare-pn,
+.grid.compare-excel th.compare-loc {
+  /* 전주+이번주+차이 = 76*3, 긴 제품명/입고처는 말줄임 */
+  width: 228px;
+  min-width: 228px;
+  max-width: 228px;
   text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grid.compare-excel th.compare-pn {
   background: #e8eef4;
 }
 .grid.compare-excel th.compare-loc {
-  text-align: center;
   font-weight: 600;
   color: #3a5164;
 }

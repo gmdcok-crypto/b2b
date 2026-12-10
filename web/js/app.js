@@ -3848,14 +3848,16 @@
   function buildCompareExcelTable(board, products) {
     const qtyColPx = 76;
     const weekColPx = 90;
+    const groupPx = qtyColPx * 3;
     const table = el("table", { class: "grid compare-excel" });
-    table.style.minWidth = String(weekColPx + products.length * qtyColPx * 3) + "px";
+    // 고정 폭: 제품명 길이로 제품별 차이 컬럼이 달라지지 않게
+    table.style.width = String(weekColPx + products.length * groupPx) + "px";
     const colgroup = el("colgroup");
-    colgroup.append(el("col", { class: "compare-week" }));
+    colgroup.append(el("col", { class: "compare-week", style: "width:" + weekColPx + "px" }));
     products.forEach(() => {
-      colgroup.append(el("col", { class: "compare-qty" }));
-      colgroup.append(el("col", { class: "compare-qty" }));
-      colgroup.append(el("col", { class: "compare-qty" }));
+      colgroup.append(el("col", { class: "compare-qty", style: "width:" + qtyColPx + "px" }));
+      colgroup.append(el("col", { class: "compare-qty", style: "width:" + qtyColPx + "px" }));
+      colgroup.append(el("col", { class: "compare-qty", style: "width:" + qtyColPx + "px" }));
     });
     table.append(colgroup);
 
