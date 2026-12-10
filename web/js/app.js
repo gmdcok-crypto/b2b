@@ -373,9 +373,15 @@
         },
         {
           label: "스케줄",
-          kind: onOrders && record && !record.draft && record._lineView !== "changes" ? "primary" : "",
+          kind: onOrders && record && !record.draft && (!record._lineView || record._lineView === "lines") ? "primary" : "",
           enable: () => onOrders && record && !record.draft,
           run: () => setSalesOrderLineView("lines")
+        },
+        {
+          label: "주차별",
+          kind: onOrders && record && !record.draft && record._lineView === "weeks" ? "primary" : "",
+          enable: () => onOrders && record && !record.draft && (record.lines || []).length > 0,
+          run: () => setSalesOrderLineView("weeks")
         },
         {
           label: "변경이력",
@@ -914,7 +920,13 @@
       });
     });
     const lineRows = lineRecords(record);
-    lines.replaceChildren(gridTable(lineColumns(record), lineRows, false));
+    const lineCols = lineColumns(record);
+    const lineTable = gridTable(lineCols, lineRows, false);
+    if (state.module === "sales" && state.salesView === "orders" && record && record._lineView === "weeks") {
+      const weekCount = salesOrderWeekKeys(record).length;
+      lineTable.style.minWidth = String(280 + weekCount * 72) + "px";
+    }
+    lines.replaceChildren(lineTable);
     lines.querySelectorAll(".cell-input").forEach((input) => {
       input.addEventListener("input", () => {
         const line = lineRows[Number(input.dataset.index)];
@@ -938,7 +950,12 @@
       });
     });
     const meta = paneNode.querySelector(".detail-lines .cap-meta");
-    if (meta) meta.textContent = state.module === "orders" ? "부가세 별도" : lineRows.length + "건";
+    if (meta) {
+      if (state.module === "orders") meta.textContent = "부가세 별도";
+      else if (state.module === "sales" && state.salesView === "orders" && record && record._lineView === "weeks") {
+        meta.textContent = "품번 " + lineRows.length + " · 주차 " + salesOrderWeekKeys(record).length;
+      } else meta.textContent = lineRows.length + "건";
+    }
   }
 
   function choose(id, repaintList) {
@@ -1230,6 +1247,26 @@
             { label: "이전구분", width: "90px", render: (row) => row.before_forecast || "" },
             { label: "이후구분", width: "90px", render: (row) => row.after_forecast || "" }
           ];
+        }
+        if (record._lineView === "weeks") {
+          const weeks = salesOrderWeekKeys(record);
+          const cols = [
+            { label: "품번", width: "110px", render: (row) => row.part_number },
+            { label: "품명", width: "160px", render: (row) => row.part_name || "" }
+          ];
+          weeks.forEach((week) => {
+            cols.push({
+              label: week,
+              width: "72px",
+              align: "num",
+              render: (row) => {
+                const cell = row.weekQty && row.weekQty[week];
+                if (!cell || !cell.qty) return "";
+                return qty(cell.qty);
+              }
+            });
+          });
+          return cols;
         }
         return [
           { label: "No", width: "36px", align: "num", render: (_row, index) => String(index + 1) },
@@ -3814,10 +3851,54 @@
     }, "삭제");
   }
 
+  function parseWeekStart(raw) {
+    const text = String(raw || "").trim();
+    const m = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
+    if (!m) return 0;
+    return Date.UTC(2000 + Number(m[3]), Number(m[1]) - 1, Number(m[2]));
+  }
+
+  function salesOrderWeekKeys(order) {
+    const weeks = [];
+    (order.lines || []).forEach((line) => {
+      const week = String(line.week_start || "").trim();
+      if (week && !weeks.includes(week)) weeks.push(week);
+    });
+    weeks.sort((a, b) => parseWeekStart(a) - parseWeekStart(b));
+    return weeks;
+  }
+
+  function salesOrderWeekRows(order) {
+    const map = new Map();
+    (order.lines || []).forEach((line) => {
+      const part = String(line.part_number || "").trim();
+      if (!part) return;
+      let row = map.get(part);
+      if (!row) {
+        row = {
+          part_number: part,
+          part_name: line.part_name || "",
+          po_number: line.po_number || "",
+          weekQty: {}
+        };
+        map.set(part, row);
+      } else if (!row.part_name && line.part_name) {
+        row.part_name = line.part_name;
+      }
+      const week = String(line.week_start || "").trim();
+      if (!week) return;
+      const prev = row.weekQty[week] || { qty: 0, forecast_type: line.forecast_type || "" };
+      prev.qty += Number(line.qty || 0);
+      if (line.forecast_type) prev.forecast_type = line.forecast_type;
+      row.weekQty[week] = prev;
+    });
+    return Array.from(map.values()).sort((a, b) => a.part_number.localeCompare(b.part_number));
+  }
+
   function setSalesOrderLineView(view) {
     const order = selectedSalesOrder();
     if (!order || order.draft) return;
-    order._lineView = view === "changes" ? "changes" : "lines";
+    order._lineView = view === "changes" ? "changes" : view === "weeks" ? "weeks" : "lines";
     paintDetail();
     renderCommand();
   }
@@ -4221,6 +4302,7 @@
           return [{ note: "GM Material Release 또는 DMAX/Hengst DELFOR PDF를 선택한 뒤 저장하면 수주 스케줄이 등록됩니다." }];
         }
         if (record._lineView === "changes") return record.changes || [];
+        if (record._lineView === "weeks") return salesOrderWeekRows(record);
         return record.lines || [];
       }
       if (state.salesView === "projects") {
@@ -4289,7 +4371,8 @@
     if (state.module === "sales" && state.salesView === "orders") {
       const order = selectedSalesOrder();
       if (order && order._lineView === "changes") return "변경 이력";
-      return "수주 스케줄";
+      if (order && order._lineView === "weeks") return "주차별 스케줄";
+      return "EDI 스케줄";
     }
     return { orders: "품목", prices: "단가 이력", items: "계약 단가", products: "안내", sales: "안내", vendors: "계약 단가", accounts: "안내" }[state.module];
   }
