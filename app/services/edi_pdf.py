@@ -68,6 +68,15 @@ def _fmt_week_start(dt: datetime) -> str:
     return dt.strftime("%m/%d/%y")
 
 
+def _normalize_week_start(raw: str) -> str:
+    """MM/D/YY · M/DD/YY 등을 MM/DD/YY로 통일."""
+    text = (raw or "").strip()
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2})$", text)
+    if not m:
+        return text[:20]
+    return f"{int(m.group(1)):02d}/{int(m.group(2)):02d}/{m.group(3)}"
+
+
 def _parse_month_day_year(raw: str) -> datetime | None:
     text = (raw or "").strip()
     m = re.match(r"([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})", text)
@@ -168,7 +177,7 @@ def _parse_material_release_text(text: str) -> dict:
             if wm:
                 current["weeks"].append(
                     {
-                        "week_start": wm.group(1),
+                        "week_start": _normalize_week_start(wm.group(1)),
                         "forecast_type": wm.group(3),
                         "qty": int(wm.group(4).replace(",", "")),
                     }

@@ -789,7 +789,7 @@
       if (onOrders || onWeeks) {
         box.append(
           field("회사", select("company", ["전체", ...companyNames], "전체")),
-          field("검색", searchInput("q", onWeeks ? "품번, 품명, 입고처, 문서번호" : "문서번호, 입고처, 파일명, 품번"))
+          field("검색", searchInput("q", onWeeks ? "품번, 품명, 입고처, 회사" : "문서번호, 입고처, 파일명, 품번"))
         );
       } else {
         box.append(
@@ -1132,8 +1132,7 @@
         const cols = [
           { key: "part_number", label: "품번", width: "110px" },
           { key: "part_name", label: "품명", width: "160px" },
-          { key: "ship_to_code", label: "입고처", width: "90px" },
-          { key: "doc_no", label: "문서번호", width: "110px" },
+          { key: "ship_to_name", label: "입고처", width: "180px" },
           { key: "company", label: "회사", width: "120px" }
         ];
         weeks.forEach((week) => {
@@ -3006,7 +3005,7 @@
       if (state.salesView === "weeks") {
         return ediWeekBoard().rows.filter((row) => {
           if (filters.company && filters.company !== "전체" && row.company !== filters.company) return false;
-          const hay = [row.part_number, row.part_name, row.ship_to_code, row.doc_no, row.company].join(" ");
+          const hay = [row.part_number, row.part_name, row.ship_to_name, row.ship_to_code, row.company].join(" ");
           if (filters.q && !hay.toLowerCase().includes(filters.q.toLowerCase())) return false;
           return true;
         });
@@ -3666,10 +3665,23 @@
   }
 
   function ediWeekBoardSig() {
-    return String(currentWeekStartMs()) + "|" + data.salesOrders
+    const locSig = data.locations
+      .filter((row) => !row.draft && row.code)
+      .map((row) => String(row.code || "").toUpperCase() + "=" + String(row.address || ""))
+      .join(";");
+    return String(currentWeekStartMs()) + "|" + locSig + "|" + data.salesOrders
       .filter((row) => !row.draft && row.doc_no)
       .map((row) => [row.id || "", row.doc_no, row.ship_to_code || "", (row.lines || []).length].join(":"))
       .join("|");
+  }
+
+  function shipToLocationName(code, fallback) {
+    const key = String(code || "").trim().toUpperCase();
+    if (key) {
+      const loc = data.locations.find((row) => !row.draft && String(row.code || "").toUpperCase() === key);
+      if (loc && String(loc.address || "").trim()) return String(loc.address).trim();
+    }
+    return String(fallback || code || "").trim();
   }
 
   function ediWeekBoard() {
@@ -3684,9 +3696,10 @@
     const weekSet = new Set();
     orders.forEach((order) => {
       const ship = order.ship_to_code || "";
+      const shipName = shipToLocationName(ship, order.ship_to_address || "");
       (order.lines || []).forEach((line) => {
         const part = String(line.part_number || "").trim();
-        const week = String(line.week_start || "").trim();
+        const week = normalizeWeekStart(line.week_start || "");
         if (!part || !week) return;
         // 지난 주차 제외 (이번 주 월요일 미만)
         if (parseWeekStart(week) < minWeekMs) return;
@@ -3698,6 +3711,7 @@
             part_number: part,
             part_name: line.part_name || "",
             ship_to_code: ship,
+            ship_to_name: shipName,
             ship_to_address: order.ship_to_address || "",
             company: order.company || "",
             doc_no: order.doc_no,
@@ -3708,6 +3722,7 @@
           row.doc_no = order.doc_no;
           row.company = order.company || row.company;
           row.ship_to_address = order.ship_to_address || row.ship_to_address;
+          row.ship_to_name = shipToLocationName(ship, row.ship_to_address || shipName);
           if (line.part_name) row.part_name = line.part_name;
         }
         // 동일 입고처·품번은 최신 EDI 문서 값으로 덮어씀
@@ -3963,8 +3978,15 @@
     }, "삭제");
   }
 
-  function parseWeekStart(raw) {
+  function normalizeWeekStart(raw) {
     const text = String(raw || "").trim();
+    const m = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
+    if (!m) return text;
+    return String(Number(m[1])).padStart(2, "0") + "/" + String(Number(m[2])).padStart(2, "0") + "/" + m[3];
+  }
+
+  function parseWeekStart(raw) {
+    const text = normalizeWeekStart(raw);
     const m = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
     if (!m) return 0;
     return Date.UTC(2000 + Number(m[3]), Number(m[1]) - 1, Number(m[2]));
