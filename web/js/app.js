@@ -3936,8 +3936,10 @@
   function ediCompareBoard() {
     const sig = ediCompareBoardSig();
     if (data._ediCompareBoard && data._ediCompareBoard.sig === sig) return data._ediCompareBoard;
-    // 주차별과 동일: 이번 주 월요일부터, 월요일 기준 주차
+    // 비교 표는 지난주·이번주 주차만
     const thisWeekMs = currentWeekStartMs();
+    const lastWeekMs = thisWeekMs - 7 * 24 * 60 * 60 * 1000;
+    const weeks = [formatWeekStartMs(lastWeekMs), formatWeekStartMs(thisWeekMs)];
     const byShip = new Map();
     data.salesOrders
       .filter((row) => !row.draft && row.doc_no)
@@ -3951,7 +3953,6 @@
 
     const products = [];
     const cells = {};
-    const weekSet = new Set();
 
     byShip.forEach((list, ship) => {
       const curr = list[list.length - 1];
@@ -3965,8 +3966,8 @@
           const part = String(line.part_number || "").trim();
           const week = toMondayWeekStart(line.week_start || "");
           if (!part || !week) return;
-          if (parseWeekStart(week) < thisWeekMs) return;
-          weekSet.add(week);
+          const weekMs = parseWeekStart(week);
+          if (weekMs !== lastWeekMs && weekMs !== thisWeekMs) return;
           const key = part + "\t" + week;
           const row = map.get(key) || { qty: 0, part_name: productNameByCode(part, line.part_name || "") };
           row.qty += Number(line.qty || 0);
@@ -3985,15 +3986,7 @@
         const key = part + "|" + ship;
         let hasChange = false;
         const partCells = {};
-        // weeks는 아래에서 확정; 여기서는 맵에 있는 주차만 1차 반영
-        const localWeeks = new Set();
-        prevMap.forEach((_v, mapKey) => {
-          if (mapKey.startsWith(part + "\t")) localWeeks.add(mapKey.split("\t")[1]);
-        });
-        currMap.forEach((_v, mapKey) => {
-          if (mapKey.startsWith(part + "\t")) localWeeks.add(mapKey.split("\t")[1]);
-        });
-        Array.from(localWeeks).forEach((week) => {
+        weeks.forEach((week) => {
           const mapKey = part + "\t" + week;
           const p = prevMap.get(mapKey);
           const c = currMap.get(mapKey);
@@ -4008,13 +4001,12 @@
           };
         });
         const partName = (() => {
-          const weeksLocal = Array.from(localWeeks);
-          for (let i = 0; i < weeksLocal.length; i += 1) {
-            const mapKey = part + "\t" + weeksLocal[i];
+          for (let i = 0; i < weeks.length; i += 1) {
+            const mapKey = part + "\t" + weeks[i];
             const hit = currMap.get(mapKey) || prevMap.get(mapKey);
             if (hit && hit.part_name) return hit.part_name;
           }
-          return productNameByCode(part, "");
+          return "";
         })();
         products.push({
           key: key,
@@ -4032,8 +4024,6 @@
         cells[key] = partCells;
       });
     });
-
-    const weeks = Array.from(weekSet).sort((a, b) => parseWeekStart(a) - parseWeekStart(b));
 
     products.sort((a, b) => {
       const partCmp = a.part_number.localeCompare(b.part_number);
