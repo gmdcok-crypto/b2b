@@ -1602,7 +1602,7 @@
           [{
             label: "BOM",
             span: true,
-            render: () => "원제품 BOM을 등록 시 자동 복사합니다."
+            render: () => "BOM이 비어 있을 때만 원제품 BOM을 자동 복사합니다. 기존 BOM은 유지합니다."
           }],
           [{
             label: "설변계보",
@@ -3946,7 +3946,7 @@
       unit: product.unit || "EA",
       note: String(product.note || "").trim(),
       use: product.use || "사용",
-      // 등록·원제품 변경 시 서버가 원제품 BOM을 복사한다.
+      // 서버는 BOM이 비어 있을 때만 원제품 BOM을 채운다.
       copy_bom: creating
     };
     const path = creating ? "/sales-revisions" : "/sales-revisions/" + encodeURIComponent(product.code);
@@ -5085,7 +5085,7 @@
       if (state.salesView === "revisions") {
         return [{
           note: record.draft
-            ? "설변코드·원제품코드를 넣고 저장하세요. 저장 시 원제품 BOM이 자동 복사됩니다."
+            ? "설변코드·원제품코드를 넣고 저장하세요. BOM이 없으면 원제품 BOM을 자동 복사합니다."
             : "설변 " + (record.code || "") + " ← " + (record.prev_code || "") + (Array.isArray(record.lineage) && record.lineage.length ? " / " + record.lineage.join(" → ") : "")
         }];
       }

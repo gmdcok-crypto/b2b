@@ -334,7 +334,17 @@ def delete_sales_project(
     return {"record": None, "audit": audit_public(audit)}
 
 
-def _copy_product_bom(db: Session, *, source: Product, target: Product) -> int:
+def _target_bom_line_count(db: Session, product: Product) -> int:
+    bom = db.scalar(select(Bom).where(Bom.product_id == product.id))
+    if bom is None:
+        return 0
+    return len(list(db.scalars(select(BomLine).where(BomLine.bom_id == bom.id)).all()))
+
+
+def _copy_product_bom(db: Session, *, source: Product, target: Product, only_if_empty: bool = True) -> int:
+    """원제품 BOM을 설변품에 복사한다. only_if_empty면 기존 BOM이 있을 때 건너뛴다."""
+    if only_if_empty and _target_bom_line_count(db, target) > 0:
+        return 0
     src_bom = db.scalar(select(Bom).where(Bom.product_id == source.id))
     if src_bom is None:
         return 0
@@ -458,7 +468,6 @@ def update_sales_revision(
         raise AppError("invalid_prev", "원제품코드는 자기 자신일 수 없습니다.")
     parent = find_product(db, prev_code)
     company = find_company(db, body.company or (db.get(Company, row.company_id).name if row.company_id else ""))
-    prev_changed = prev_code != (row.prev_code or "")
     row.name = name
     row.prev_code = prev_code
     row.company_id = company.id
@@ -466,10 +475,8 @@ def update_sales_revision(
     row.unit = (body.unit or row.unit or "EA").strip()[:10] or "EA"
     row.note = (body.note or "").strip()[:200]
     row.use_status = clean_use(body.use or row.use_status or "사용")
-    # 신규 등록과 동일하게 원제품이 바뀌면 BOM을 다시 맞춘다. 명시적 copy_bom도 허용.
-    copied = 0
-    if prev_changed or body.copy_bom:
-        copied = _copy_product_bom(db, source=parent, target=row)
+    # 설변품에 BOM이 없을 때만 원제품 BOM을 채운다. 기존 BOM은 유지.
+    copied = _copy_product_bom(db, source=parent, target=row, only_if_empty=True)
     action = "수정"
     if before != row.use_status:
         action = "사용중지" if row.use_status == "중지" else "사용재개"
