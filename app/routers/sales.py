@@ -386,7 +386,7 @@ def create_sales_revision(
     authorization: str | None = Header(default=None),
     db: Session = Depends(db_session),
 ) -> dict:
-    """설변품 등록: 신제품 생성 + 원제품 연결 + (선택) BOM 복사."""
+    """설변품 등록: 신제품 생성 + 원제품 연결 + 원제품 BOM 자동 복사."""
     user = actor_name(authorization)
     require_buyer(authorization)
     ensure_companies(db)
@@ -419,9 +419,7 @@ def create_sales_revision(
     )
     db.add(row)
     db.flush()
-    copied = 0
-    if body.copy_bom:
-        copied = _copy_product_bom(db, source=source, target=row)
+    copied = _copy_product_bom(db, source=source, target=row)
     lineage = " → ".join(product_lineage(db, row))
     audit = add_audit(
         db,
@@ -429,7 +427,7 @@ def create_sales_revision(
         action="등록",
         target=code,
         after=f"{name} / {lineage}",
-        note=f"설변관리 BOM {copied}라인" if body.copy_bom else "설변관리",
+        note=f"설변관리 BOM {copied}라인",
     )
     db.commit()
     db.refresh(row)
@@ -460,6 +458,7 @@ def update_sales_revision(
         raise AppError("invalid_prev", "원제품코드는 자기 자신일 수 없습니다.")
     parent = find_product(db, prev_code)
     company = find_company(db, body.company or (db.get(Company, row.company_id).name if row.company_id else ""))
+    prev_changed = prev_code != (row.prev_code or "")
     row.name = name
     row.prev_code = prev_code
     row.company_id = company.id
@@ -467,8 +466,10 @@ def update_sales_revision(
     row.unit = (body.unit or row.unit or "EA").strip()[:10] or "EA"
     row.note = (body.note or "").strip()[:200]
     row.use_status = clean_use(body.use or row.use_status or "사용")
-    if body.copy_bom:
-        _copy_product_bom(db, source=parent, target=row)
+    # 신규 등록과 동일하게 원제품이 바뀌면 BOM을 다시 맞춘다. 명시적 copy_bom도 허용.
+    copied = 0
+    if prev_changed or body.copy_bom:
+        copied = _copy_product_bom(db, source=parent, target=row)
     action = "수정"
     if before != row.use_status:
         action = "사용중지" if row.use_status == "중지" else "사용재개"
@@ -479,7 +480,7 @@ def update_sales_revision(
         target=row.code,
         before=before if action != "수정" else "",
         after=row.use_status if action != "수정" else row.name,
-        note="설변관리",
+        note=f"설변관리 BOM {copied}라인" if copied else "설변관리",
     )
     db.commit()
     db.refresh(row)
