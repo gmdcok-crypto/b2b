@@ -107,6 +107,7 @@
   function normalizeSalesView(view) {
     if (view === "orders") return "orders";
     if (view === "projects") return "projects";
+    if (view === "revisions") return "revisions";
     if (view === "weeks") return "weeks";
     if (view === "compare") return "compare";
     return "locations";
@@ -371,10 +372,19 @@
     }
     if (state.module === "sales") {
       const onProjects = state.salesView === "projects";
+      const onRevisions = state.salesView === "revisions";
       const onOrders = state.salesView === "orders";
       const onWeeks = state.salesView === "weeks";
       const onCompare = state.salesView === "compare";
-      const record = onWeeks || onCompare ? null : onOrders ? selectedSalesOrder() : onProjects ? selectedProject() : selectedLocation();
+      const record = onWeeks || onCompare
+        ? null
+        : onOrders
+          ? selectedSalesOrder()
+          : onProjects
+            ? selectedProject()
+            : onRevisions
+              ? selectedRevision()
+              : selectedLocation();
       const inUse = !record || record.use !== "중지";
       if (onWeeks) {
         return [
@@ -407,12 +417,12 @@
         "|",
         {
           label: onOrders ? "EDI등록" : "신규",
-          run: () => (onOrders ? newSalesOrder() : onProjects ? newProject() : newLocation())
+          run: () => (onOrders ? newSalesOrder() : onProjects ? newProject() : onRevisions ? newRevision() : newLocation())
         },
         {
           label: "저장",
           enable: () => !!record && (onOrders ? !!record.draft : true),
-          run: () => (onOrders ? saveSalesOrder() : onProjects ? saveProject() : saveLocation())
+          run: () => (onOrders ? saveSalesOrder() : onProjects ? saveProject() : onRevisions ? saveRevision() : saveLocation())
         },
         {
           label: "스케줄",
@@ -431,12 +441,18 @@
           label: inUse ? "사용중지" : "사용재개",
           kind: inUse ? "danger" : "",
           enable: () => !onOrders && record && !record.draft,
-          run: () => (onProjects ? setProjectUse(inUse ? "중지" : "사용") : setLocationUse(inUse ? "중지" : "사용"))
+          run: () => (
+            onProjects
+              ? setProjectUse(inUse ? "중지" : "사용")
+              : onRevisions
+                ? setRevisionUse(inUse ? "중지" : "사용")
+                : setLocationUse(inUse ? "중지" : "사용")
+          )
         },
         {
           label: "삭제",
           kind: "danger",
-          enable: () => record && !record.draft,
+          enable: () => record && !record.draft && !onRevisions,
           run: () => (onOrders ? deleteSalesOrder() : onProjects ? deleteProject() : deleteLocation())
         },
         "|",
@@ -814,18 +830,26 @@
     } else if (state.module === "sales") {
       const companyNames = data.companies.filter((row) => row.use !== "중지").map((row) => row.name);
       const onProjects = state.salesView === "projects";
+      const onRevisions = state.salesView === "revisions";
       const onOrders = state.salesView === "orders";
       const onWeeks = state.salesView === "weeks";
       const onCompare = state.salesView === "compare";
       if (onOrders || onWeeks || onCompare) {
         box.append(
           field("회사", select("company", ["전체", ...companyNames], "전체")),
-          field("검색", searchInput("q", onCompare ? "품번, 품명, 입고처, 회사" : onWeeks ? "품번, 품명, 입고처, 회사" : "문서번호, 입고처, 파일명, 품번"))        );
+          field("검색", searchInput("q", onCompare ? "품번, 품명, 입고처, 회사" : onWeeks ? "품번, 품명, 입고처, 회사" : "문서번호, 입고처, 파일명, 품번"))
+        );
       } else {
         box.append(
           field("사용", select("use", ["전체", "사용", "중지"], "전체")),
           field("회사", select("company", ["전체", ...companyNames], "전체")),
-          field("검색", searchInput("q", onProjects ? "코드, 프로젝트명" : "코드, 주소"))
+          field(
+            "검색",
+            searchInput(
+              "q",
+              onProjects ? "코드, 프로젝트명" : onRevisions ? "설변코드, 원제품, 제품명, 프로젝트" : "코드, 주소"
+            )
+          )
         );
       }
     } else {
@@ -1233,6 +1257,21 @@
           { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) }
         ];
       }
+      if (state.salesView === "revisions") {
+        return [
+          { key: "code", label: "설변코드", width: "110px" },
+          { key: "name", label: "제품명", width: "140px" },
+          { key: "prev_code", label: "원제품", width: "110px" },
+          {
+            key: "lineage",
+            label: "계보",
+            render: (row) => (Array.isArray(row.lineage) ? row.lineage.join(" → ") : (row.prev_code ? row.prev_code + " → " + row.code : row.code || ""))
+          },
+          { key: "project", label: "프로젝트", width: "140px" },
+          { key: "company", label: "회사", width: "140px" },
+          { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) }
+        ];
+      }
       return [
         { key: "code", label: "Code", width: "120px" },
         { key: "address", label: "Address" },
@@ -1473,6 +1512,12 @@
         ],
         [{ label: "제품명", key: "name", edit: true, span: true }],
         [{ label: "프로젝트", key: "project", edit: true, span: true }],
+        [{ label: "원제품코드", key: "prev_code", edit: true, span: true }],
+        [{
+          label: "설변계보",
+          span: true,
+          render: (row) => (Array.isArray(row.lineage) && row.lineage.length ? row.lineage.join(" → ") : (row.prev_code ? row.prev_code + " → " + row.code : "—"))
+        }],
         [{ label: "비고", key: "note", edit: true, span: true }]
       ];
     }
@@ -1516,6 +1561,56 @@
             { label: "회사", key: "company", edit: true, options: companies }
           ],
           [{ label: "프로젝트명", key: "name", edit: true, span: true }],
+          [{ label: "비고", key: "note", edit: true, span: true }]
+        ];
+      }
+      if (state.salesView === "revisions") {
+        const productCodes = data.products
+          .filter((row) => !row.draft && row.code && row.code !== record.code)
+          .map((row) => row.code)
+          .sort();
+        const units = ITEM_UNITS.slice();
+        if (record.unit && !units.includes(record.unit)) units.unshift(record.unit);
+        return [
+          [
+            { label: "설변코드", key: "code", edit: !!record.draft },
+            { label: "사용", key: "use" },
+            { label: "단위", key: "unit", edit: true, options: units },
+            { label: "회사", key: "company", edit: true, options: companies }
+          ],
+          [{ label: "제품명", key: "name", edit: true, span: true }],
+          [{
+            label: "원제품코드",
+            key: "prev_code",
+            edit: true,
+            options: [""].concat(productCodes),
+            allowEmpty: true,
+            span: true,
+            after: (row) => {
+              const prev = data.products.find((item) => !item.draft && item.code === row.prev_code);
+              if (!prev) return;
+              if (!String(row.name || "").trim()) row.name = prev.name || "";
+              if (!row.company) row.company = prev.company || "";
+              if (!String(row.project || "").trim()) row.project = prev.project || "";
+              if (!row.unit) row.unit = prev.unit || "EA";
+              row.lineage = (prev.lineage || [prev.code]).concat([row.code || "(신규)"]);
+              paintDetail();
+              syncListRow(row);
+            }
+          }],
+          [{ label: "프로젝트", key: "project", edit: true, span: true }],
+          [{
+            label: "BOM복사",
+            key: "copy_bom",
+            edit: true,
+            options: ["예", "아니오"],
+            span: true
+          }],
+          [{
+            label: "설변계보",
+            span: true,
+            render: (row) => (Array.isArray(row.lineage) && row.lineage.length ? row.lineage.join(" → ") : (row.prev_code ? row.prev_code + " → " + (row.code || "") : "—"))
+          }],
           [{ label: "비고", key: "note", edit: true, span: true }]
         ];
       }
@@ -1565,7 +1660,8 @@
     return !!(
       state.salesView === "orders" ? selectedSalesOrder()?.draft
         : state.salesView === "projects" ? selectedProject()?.draft
-          : selectedLocation()?.draft
+          : state.salesView === "revisions" ? selectedRevision()?.draft
+            : selectedLocation()?.draft
     );
   }
 
@@ -2468,6 +2564,8 @@
       name: "",
       company: defaultCompany,
       project: "",
+      prev_code: "",
+      lineage: [],
       unit: "EA",
       note: "",
       use: "사용",
@@ -2514,6 +2612,7 @@
       name: name,
       company: product.company,
       project: String(product.project || "").trim(),
+      prev_code: String(product.prev_code || "").trim().toUpperCase(),
       unit: product.unit || "EA",
       note: String(product.note || "").trim(),
       use: product.use || "사용"
@@ -3072,6 +3171,19 @@
       if (state.salesView === "compare") {
         return compareVisibleProducts(ediCompareBoard()).map((product) => Object.assign({ id: product.key }, product));
       }
+      if (state.salesView === "revisions") {
+        return data.products.filter((row) => {
+          const isRevisionDraft = !!(row.draft && row._revision);
+          const isRevisionSaved = !row.draft && !!String(row.prev_code || "").trim();
+          if (!isRevisionDraft && !isRevisionSaved) return false;
+          if (filters.use && filters.use !== "전체" && row.use !== filters.use) return false;
+          if (filters.company && filters.company !== "전체" && row.company !== filters.company) return false;
+          const lineage = Array.isArray(row.lineage) ? row.lineage.join(" ") : "";
+          const hay = [row.code, row.name, row.prev_code, row.project, row.company, lineage].join(" ");
+          if (filters.q && !hay.toLowerCase().includes(filters.q.toLowerCase())) return false;
+          return true;
+        });
+      }
       const rows = state.salesView === "projects" ? data.projects : data.locations;
       return rows.filter((row) => {
         if (filters.use && filters.use !== "전체" && row.use !== filters.use) return false;
@@ -3176,6 +3288,14 @@
         cells[1].textContent = record.name || "";
         cells[2].textContent = record.company || "";
         cells[3].replaceChildren(stateNode(record.use));
+      } else if (state.salesView === "revisions") {
+        cells[0].textContent = record.code || "";
+        cells[1].textContent = record.name || "";
+        cells[2].textContent = record.prev_code || "";
+        cells[3].textContent = Array.isArray(record.lineage) ? record.lineage.join(" → ") : "";
+        cells[4].textContent = record.project || "";
+        cells[5].textContent = record.company || "";
+        cells[6].replaceChildren(stateNode(record.use));
       } else {
         cells[0].textContent = record.code || "";
         cells[1].textContent = record.address || "";
@@ -3223,13 +3343,15 @@
       if (state.salesView === "weeks") text = (record.part_number || "") + " 주차별";
       else if (state.salesView === "compare") text = (record.part_number || "") + " 비교";
       else if (state.salesView === "orders") text = (record.doc_no || "신규") + " EDI";
+      else if (state.salesView === "revisions") text = (record.code || "신규") + " 설변";
       else text = (record.code || "신규") + (state.salesView === "projects" ? " 프로젝트" : " 입고처");
     }
     else if (state.module === "sales") {
       text = state.salesView === "orders" ? "EDI"
         : state.salesView === "weeks" ? "주차별"
         : state.salesView === "compare" ? "비교"
-        : state.salesView === "projects" ? "프로젝트" : "입고처";
+        : state.salesView === "projects" ? "프로젝트"
+          : state.salesView === "revisions" ? "설변관리" : "입고처";
     }
     tab.replaceChildren(el("span", {}, text));
   }
@@ -3247,6 +3369,7 @@
       if (state.salesView === "weeks") left += "  ·  " + (record.part_number || "") + "  ·  주차 " + ediWeekBoard().weeks.length;
       else if (state.salesView === "compare") left += "  ·  " + (record.part_number || "") + "  ·  " + (record.ship_to_name || "");
       else if (state.salesView === "orders") left += "  ·  " + (record.doc_no || "신규") + "  ·  " + (record.ship_to_code || record.original_name || "");
+      else if (state.salesView === "revisions") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.prev_code || "");
       else left += "  ·  " + (record.code || "신규") + "  ·  " + ((state.salesView === "projects" ? record.name : record.address) || "");
     }
     else if (record && state.module === "vendors") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.name || "");
@@ -3722,6 +3845,7 @@
       }
       if (state.salesView === "orders") return selectedSalesOrder();
       if (state.salesView === "projects") return selectedProject();
+      if (state.salesView === "revisions") return selectedRevision();
       return selectedLocation();
     }
     if (state.module === "vendors") return selectedVendor();
@@ -3731,11 +3855,153 @@
   function selectedProduct() {
     return data.products.find((product) => (product.draft ? product.tempId : product.code) === state.selectedId) || null;
   }
+  function selectedRevision() {
+    return data.products.find((product) => {
+      if ((product.draft ? product.tempId : product.code) !== state.selectedId) return false;
+      return !!(product._revision || String(product.prev_code || "").trim());
+    }) || null;
+  }
   function selectedLocation() {
     return data.locations.find((row) => (row.draft ? row.tempId : row.code) === state.selectedId) || null;
   }
   function selectedProject() {
     return data.projects.find((row) => (row.draft ? row.tempId : row.code) === state.selectedId) || null;
+  }
+
+  function newRevision() {
+    const current = selectedRevision();
+    if (current && current.draft && !String(current.code || "").trim()) {
+      const input = $("composite").querySelector('[data-field="code"]');
+      if (input) input.focus();
+      return;
+    }
+    const defaultCompany = (data.companies.find((row) => row.code === "GMS") || data.companies[0] || {}).name || "지엠에스이모빌리티(주)";
+    const product = {
+      tempId: "PREV-" + productSeq++,
+      code: "",
+      name: "",
+      company: defaultCompany,
+      project: "",
+      prev_code: "",
+      lineage: [],
+      unit: "EA",
+      note: "",
+      use: "사용",
+      copy_bom: "예",
+      draft: true,
+      _revision: true
+    };
+    data.products.unshift(product);
+    state.filters = {};
+    renderCriteria();
+    state.selectedId = product.tempId;
+    renderWorkspace();
+    toast("설변 등록: 설변코드와 원제품코드를 입력한 뒤 저장하세요.");
+    const input = $("composite").querySelector('[data-field="code"]');
+    if (input) input.focus();
+  }
+
+  function saveRevision() {
+    const product = selectedRevision();
+    if (!product) return;
+    const code = normalizeItemCode(product.code);
+    if (!code) {
+      toast("설변 제품코드를 입력하세요.");
+      return;
+    }
+    if (code.length > 20 || !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(code)) {
+      toast("제품코드는 영문 대문자, 숫자, 하이픈만 20자 이내로 입력하세요.");
+      return;
+    }
+    const prevCode = normalizeItemCode(product.prev_code);
+    if (!prevCode) {
+      toast("원제품코드를 선택하세요.");
+      return;
+    }
+    if (prevCode === code) {
+      toast("설변코드와 원제품코드가 같습니다.");
+      return;
+    }
+    if (!data.products.some((row) => !row.draft && row.code === prevCode)) {
+      toast("원제품코드가 제품정보에 없습니다.");
+      return;
+    }
+    if (data.products.some((other) => other !== product && !other.draft && normalizeItemCode(other.code) === code)) {
+      toast("이미 있는 제품코드입니다.");
+      return;
+    }
+    const name = String(product.name || "").trim();
+    if (!name) {
+      toast("제품명을 입력하세요.");
+      return;
+    }
+    if (!product.company) {
+      toast("소속 회사를 선택하세요.");
+      return;
+    }
+    const creating = !!product.draft;
+    const payload = {
+      code: code,
+      name: name,
+      prev_code: prevCode,
+      company: product.company,
+      project: String(product.project || "").trim(),
+      unit: product.unit || "EA",
+      note: String(product.note || "").trim(),
+      use: product.use || "사용",
+      copy_bom: product.copy_bom !== "아니오"
+    };
+    const path = creating ? "/sales-revisions" : "/sales-revisions/" + encodeURIComponent(product.code);
+    fetch(apiBase() + path, {
+      method: creating ? "POST" : "PATCH",
+      headers: authHeaders(true),
+      body: JSON.stringify(payload)
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "설변을 저장하지 못했습니다.");
+        applySaved(product, body);
+        product._revision = true;
+        product.copy_bom = "아니오";
+        // 제품 목록과 동기화
+        return fetchList("/products").then((products) => {
+          const drafts = data.products.filter((row) => row.draft);
+          data.products = drafts.concat(products || []);
+          data.boms = data.boms || {};
+          state.selectedId = (body.record && body.record.code) || code;
+          renderWorkspace();
+          toast(creating ? "설변품을 등록했습니다." : "설변품을 수정했습니다.");
+        });
+      })
+      .catch((error) => toast(error.message || "설변을 저장하지 못했습니다."));
+  }
+
+  function setRevisionUse(next) {
+    const product = selectedRevision();
+    if (!product || product.draft) return;
+    if (product.use === next) return;
+    fetch(apiBase() + "/sales-revisions/" + encodeURIComponent(product.code), {
+      method: "PATCH",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        code: product.code,
+        name: product.name,
+        prev_code: product.prev_code,
+        company: product.company,
+        project: product.project || "",
+        unit: product.unit || "EA",
+        note: product.note || "",
+        use: next,
+        copy_bom: false
+      })
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "사용 여부를 바꾸지 못했습니다.");
+        applySaved(product, body);
+        toast(next === "중지" ? "사용 중지로 바꿨습니다." : "사용으로 바꿨습니다.");
+      })
+      .catch((error) => toast(error.message || "사용 여부를 바꾸지 못했습니다."));
   }
 
   function setSalesView(view) {
@@ -4819,6 +5085,13 @@
             : "프로젝트 " + (record.code || "") + " / " + (record.name || "")
         }];
       }
+      if (state.salesView === "revisions") {
+        return [{
+          note: record.draft
+            ? "설변코드·원제품코드를 넣고 저장하세요. BOM복사를 예로 두면 원제품 BOM을 그대로 가져옵니다."
+            : "설변 " + (record.code || "") + " ← " + (record.prev_code || "") + (Array.isArray(record.lineage) && record.lineage.length ? " / " + record.lineage.join(" → ") : "")
+        }];
+      }
       return [{
         note: record.draft
           ? "GM/GMS 발주서 Location의 Code·Address를 등록합니다."
@@ -4866,6 +5139,7 @@
       if (state.salesView === "weeks") return "주차별 스케줄 (전 제품)";
       if (state.salesView === "compare") return "전주·이번주 비교 (제품별)";
       if (state.salesView === "projects") return "프로젝트";
+      if (state.salesView === "revisions") return "설변관리";
       return "입고처";
     }
     return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정" }[state.module];
@@ -4876,6 +5150,7 @@
       if (state.salesView === "weeks") return "주차별";
       if (state.salesView === "compare") return "비교";
       if (state.salesView === "projects") return "프로젝트 정보";
+      if (state.salesView === "revisions") return "설변 정보";
       return "입고처 정보";
     }
     return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보" }[state.module];

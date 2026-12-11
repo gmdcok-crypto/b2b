@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.tokens import require_buyer
-from app.models.product import Company, Product
+from app.models.product import Bom, BomLine, Company, Product
 from app.models.sales import (
     ReceivingLocation,
     SalesOrderChange,
@@ -19,9 +19,15 @@ from app.models.sales import (
     SalesOrderRelease,
     SalesProject,
 )
-from app.routers.products import ensure_companies, find_company
+from app.routers.products import (
+    ensure_companies,
+    find_company,
+    find_product,
+    product_lineage,
+    published_product,
+)
 from app.routers.suppliers import db_session
-from app.routers.trade import clean_use
+from app.routers.trade import CODE_PATTERN, clean_code, clean_use
 from app.services.audit import actor_name, add_audit, audit_public
 from app.services.edi_pdf import parse_edi_sales_pdf
 from app.services.uploads import save_edi_pdf
@@ -45,6 +51,18 @@ class SalesProjectBody(BaseModel):
     company: str = ""
     note: str = ""
     use: str = "사용"
+
+
+class SalesRevisionBody(BaseModel):
+    code: str = ""
+    name: str = ""
+    prev_code: str = ""
+    company: str = ""
+    project: str = ""
+    unit: str = "EA"
+    note: str = ""
+    use: str = "사용"
+    copy_bom: bool = True
 
 
 def location_public(row: ReceivingLocation, company: Company | None) -> dict:
@@ -314,6 +332,159 @@ def delete_sales_project(
     db.commit()
     db.refresh(audit)
     return {"record": None, "audit": audit_public(audit)}
+
+
+def _copy_product_bom(db: Session, *, source: Product, target: Product) -> int:
+    src_bom = db.scalar(select(Bom).where(Bom.product_id == source.id))
+    if src_bom is None:
+        return 0
+    lines = list(db.scalars(select(BomLine).where(BomLine.bom_id == src_bom.id)).all())
+    if not lines:
+        return 0
+    bom = db.scalar(select(Bom).where(Bom.product_id == target.id))
+    if bom is None:
+        bom = Bom(product_id=target.id, note=src_bom.note or "")
+        db.add(bom)
+        db.flush()
+    else:
+        for existing in db.scalars(select(BomLine).where(BomLine.bom_id == bom.id)).all():
+            db.delete(existing)
+        bom.note = src_bom.note or ""
+        db.flush()
+    for line in sorted(lines, key=lambda item: item.line_no):
+        db.add(
+            BomLine(
+                bom_id=bom.id,
+                line_no=line.line_no,
+                component_item_id=line.component_item_id,
+                qty_per=line.qty_per,
+                note=line.note or "",
+            )
+        )
+    return len(lines)
+
+
+@router.get("/sales-revisions")
+def list_sales_revisions(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> list[dict]:
+    """설변품(원제품코드가 있는 제품) 목록."""
+    require_buyer(authorization)
+    ensure_companies(db)
+    rows = db.scalars(
+        select(Product)
+        .where(Product.prev_code != "")
+        .order_by(Product.code.asc())
+    ).all()
+    return [published_product(db, row) for row in rows]
+
+
+@router.post("/sales-revisions", status_code=201)
+def create_sales_revision(
+    body: SalesRevisionBody,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    """설변품 등록: 신제품 생성 + 원제품 연결 + (선택) BOM 복사."""
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    ensure_companies(db)
+    code = clean_code(body.code)
+    prev_code = clean_code(body.prev_code)
+    if not code or not CODE_PATTERN.fullmatch(code) or len(code) > 20:
+        raise AppError("invalid_code", "설변 제품코드는 영문 대문자, 숫자, 하이픈만 20자 이내로 입력하세요.")
+    if not prev_code:
+        raise AppError("invalid_prev", "원제품코드를 입력하세요.")
+    if code == prev_code:
+        raise AppError("invalid_prev", "설변 제품코드와 원제품코드가 같습니다.")
+    if db.scalar(select(Product).where(Product.code == code)):
+        raise AppError("duplicate", "이미 있는 제품코드입니다.", 409)
+    source = find_product(db, prev_code)
+    name = (body.name or "").strip() or source.name
+    if len(name) > 100:
+        raise AppError("invalid_name", "제품명은 100자 이내로 입력하세요.")
+    company = find_company(db, body.company or (db.get(Company, source.company_id).name if source.company_id else ""))
+    project = (body.project or "").strip()[:100] or (source.project or "")
+    unit = (body.unit or source.unit or "EA").strip()[:10] or "EA"
+    row = Product(
+        code=code,
+        name=name,
+        company_id=company.id,
+        project=project,
+        prev_code=prev_code,
+        unit=unit,
+        note=(body.note or "").strip()[:200] or f"설변 ← {prev_code}",
+        use_status=clean_use(body.use or "사용"),
+    )
+    db.add(row)
+    db.flush()
+    copied = 0
+    if body.copy_bom:
+        copied = _copy_product_bom(db, source=source, target=row)
+    lineage = " → ".join(product_lineage(db, row))
+    audit = add_audit(
+        db,
+        user=user,
+        action="등록",
+        target=code,
+        after=f"{name} / {lineage}",
+        note=f"설변관리 BOM {copied}라인" if body.copy_bom else "설변관리",
+    )
+    db.commit()
+    db.refresh(row)
+    db.refresh(audit)
+    return {"record": published_product(db, row), "audit": audit_public(audit)}
+
+
+@router.patch("/sales-revisions/{code}")
+def update_sales_revision(
+    code: str,
+    body: SalesRevisionBody,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    row = find_product(db, code)
+    if not (row.prev_code or "").strip():
+        raise AppError("invalid_prev", "설변품이 아닙니다. 원제품코드가 있는 제품만 수정할 수 있습니다.")
+    before = row.use_status
+    name = (body.name or "").strip()
+    if not name or len(name) > 100:
+        raise AppError("invalid_name", "제품명을 입력하세요.")
+    prev_code = clean_code(body.prev_code) if (body.prev_code or "").strip() else row.prev_code
+    if not prev_code:
+        raise AppError("invalid_prev", "원제품코드를 입력하세요.")
+    if prev_code == row.code:
+        raise AppError("invalid_prev", "원제품코드는 자기 자신일 수 없습니다.")
+    parent = find_product(db, prev_code)
+    company = find_company(db, body.company or (db.get(Company, row.company_id).name if row.company_id else ""))
+    row.name = name
+    row.prev_code = prev_code
+    row.company_id = company.id
+    row.project = (body.project or "").strip()[:100] or (parent.project or "")
+    row.unit = (body.unit or row.unit or "EA").strip()[:10] or "EA"
+    row.note = (body.note or "").strip()[:200]
+    row.use_status = clean_use(body.use or row.use_status or "사용")
+    if body.copy_bom:
+        _copy_product_bom(db, source=parent, target=row)
+    action = "수정"
+    if before != row.use_status:
+        action = "사용중지" if row.use_status == "중지" else "사용재개"
+    audit = add_audit(
+        db,
+        user=user,
+        action=action,
+        target=row.code,
+        before=before if action != "수정" else "",
+        after=row.use_status if action != "수정" else row.name,
+        note="설변관리",
+    )
+    db.commit()
+    db.refresh(row)
+    db.refresh(audit)
+    return {"record": published_product(db, row), "audit": audit_public(audit)}
 
 
 def _sales_order_year(parsed: dict) -> str:

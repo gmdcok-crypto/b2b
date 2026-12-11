@@ -23,6 +23,7 @@ class ProductBody(BaseModel):
     name: str = ""
     company: str = ""
     project: str = ""
+    prev_code: str = ""
     unit: str = "EA"
     note: str = ""
     use: str = "사용"
@@ -43,18 +44,35 @@ def company_public(row: Company) -> dict:
     return {"code": row.code, "name": row.name, "use": row.use_status}
 
 
-def product_public(row: Product, company: Company, *, bom_lines: int = 0) -> dict:
+def product_public(row: Product, company: Company, *, bom_lines: int = 0, lineage: list[str] | None = None) -> dict:
     return {
         "code": row.code,
         "name": row.name,
         "company": company.name,
         "companyCode": company.code,
         "project": row.project or "",
+        "prev_code": row.prev_code or "",
+        "lineage": lineage or ([row.prev_code, row.code] if row.prev_code else [row.code]),
         "unit": row.unit or "EA",
         "note": row.note or "",
         "use": row.use_status,
         "bomLines": bom_lines,
     }
+
+
+def product_lineage(db: Session, row: Product) -> list[str]:
+    """설변 계보: 최초 → … → 직전 → 현재."""
+    chain = [row.code]
+    seen = {row.code.upper()}
+    current = (row.prev_code or "").strip().upper()
+    guard = 0
+    while current and current not in seen and guard < 30:
+        seen.add(current)
+        chain.insert(0, current)
+        parent = db.scalar(select(Product).where(Product.code == current))
+        current = (parent.prev_code or "").strip().upper() if parent else ""
+        guard += 1
+    return chain
 
 
 def bom_public(product: Product, company: Company, bom: Bom | None, lines: list[tuple[BomLine, Item]]) -> dict:
@@ -122,10 +140,18 @@ def apply_product(db: Session, row: Product, body: ProductBody, *, code: str | N
         raise AppError("invalid_name", "제품명을 입력하세요.")
     unit = (body.unit or "EA").strip()[:10] or "EA"
     project = body.project.strip()[:100]
+    prev_code = clean_code(body.prev_code) if (body.prev_code or "").strip() else ""
+    if prev_code:
+        if prev_code == (code or row.code):
+            raise AppError("invalid_prev", "원제품코드는 자기 자신일 수 없습니다.")
+        parent = db.scalar(select(Product).where(Product.code == prev_code))
+        if parent is None:
+            raise AppError("not_found", f"원제품 {prev_code} 를 찾을 수 없습니다.", 404)
     company = find_company(db, body.company)
     row.name = name
     row.company_id = company.id
     row.project = project
+    row.prev_code = prev_code
     row.unit = unit
     row.note = body.note.strip()[:200]
     row.use_status = clean_use(body.use or "사용")
@@ -144,7 +170,7 @@ def published_product(db: Session, row: Product) -> dict:
     bom_lines = 0
     if bom is not None:
         bom_lines = len(db.scalars(select(BomLine).where(BomLine.bom_id == bom.id)).all())
-    return product_public(row, company, bom_lines=bom_lines)
+    return product_public(row, company, bom_lines=bom_lines, lineage=product_lineage(db, row))
 
 
 def published_bom(db: Session, product: Product) -> dict:
@@ -228,7 +254,14 @@ def list_products(
             continue
         bom = boms.get(row.id)
         count = line_counts.get(bom.id, 0) if bom else 0
-        result.append(product_public(row, companies[row.company_id], bom_lines=count))
+        result.append(
+            product_public(
+                row,
+                companies[row.company_id],
+                bom_lines=count,
+                lineage=product_lineage(db, row),
+            )
+        )
     return result
 
 
@@ -244,7 +277,7 @@ def create_product(
     code = clean_code(body.code)
     if db.scalar(select(Product).where(Product.code == code)):
         raise AppError("duplicate", "이미 있는 제품코드입니다.", 409)
-    row = Product(code=code, name="", company_id=0, project="", unit="EA", use_status="사용")
+    row = Product(code=code, name="", company_id=0, project="", prev_code="", unit="EA", use_status="사용")
     company = apply_product(db, row, body, code=code)
     db.add(row)
     audit = add_audit(db, user=user, action="등록", target=code, after=row.name, note=company.name)
