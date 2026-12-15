@@ -1291,9 +1291,6 @@
       } else {
         state.psiPanel = "daily";
       }
-      if (board && board.st_mapping_note) {
-        wrap.append(el("div", { class: "psi-note" }, board.st_mapping_note));
-      }
       if (!board) {
         wrap.append(el("div", { class: "material-empty" }, "프로젝트를 선택하고 조회하세요. 자재추가 후 PART NO 단위로 기입합니다."));
       } else if (board.template === "bev3" && state.psiPanel === "st") {

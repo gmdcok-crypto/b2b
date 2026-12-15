@@ -696,14 +696,6 @@ def psi_board(
         "st_groups": BEV3_ST_GROUPS if _is_bev3(project_name) else [],
         "st_tables": st_tables,
         "good_tables": good_tables,
-        "st_mapping_note": (
-            "PART NO는 프로젝트 제품 BOM 자재코드에서 불러옵니다. "
-            + (
-                "BEV3는 엑셀 불량 소요 수식으로 ST별 소요를 덧씌웁니다."
-                if _is_bev3(project_name)
-                else "양품 소요는 BOM 소요량을 기준으로 둡니다."
-            )
-        ),
     }
 
 
