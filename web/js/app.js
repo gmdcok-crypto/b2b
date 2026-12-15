@@ -384,7 +384,7 @@
           },
           "|",
           { label: "자재추가", run: addPsiItem },
-          { label: "BOM불러오기", run: importPsiFromBom }
+          { label: "부자재BOM", run: importPsiFromBom }
         ];
         if (isBev3) {
           cmds.push({ label: "엑셀ST동기화", run: seedBev3Psi });
@@ -6066,7 +6066,7 @@
       toast("프로젝트를 먼저 선택하세요.");
       return;
     }
-    if (!window.confirm(project + " 제품 BOM 자재 PART NO를 PSI에 불러올까요?\n(기초재고·일자 수량은 유지됩니다)")) return;
+    if (!window.confirm(project + " 제품 BOM의 부자재(일반구매) PART NO만 PSI에 불러올까요?\n(기초재고·일자 수량은 유지됩니다)")) return;
     fetch(apiBase() + "/psi/import-bom?project=" + encodeURIComponent(project), {
       method: "POST",
       headers: authHeaders(true)
@@ -6074,7 +6074,7 @@
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.message || "BOM 불러오기에 실패했습니다.");
-        toast("BOM PART " + (body.items || 0) + "건 반영");
+        toast("부자재 PART " + (body.items || 0) + "건 반영");
         loadPsiBoard(false);
       })
       .catch((error) => toast(error.message || "BOM 불러오기에 실패했습니다."));
@@ -6176,7 +6176,7 @@
     const rows = board.rows || [];
     const template = board.template || "general";
     if (!items.length) {
-      return el("div", { class: "material-empty" }, "등록된 PSI 자재가 없습니다. [자재추가]로 PART NO를 등록하세요.");
+      return el("div", { class: "material-empty" }, "등록된 PSI 부자재가 없습니다. [부자재BOM]으로 불러오거나 자재를 추가하세요.");
     }
     const table = el("table", { class: "grid material-board" });
     const thead = el("thead");

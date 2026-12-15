@@ -3,7 +3,7 @@
 - BEV3: 양품 소요량 / 불량 소요량 / 입고수량 / 재고현황 (PSI 정리)
 - 그 외: 소요량 / 입고 / 재고현황 (CSS50V PSI 정리)
 
-PART NO 기본 출처는 프로젝트 제품 BOM 자재(품목코드)이다.
+PSI는 부자재만 쓴다. PART NO는 프로젝트 제품 BOM 중 부자재(일반구매 등)만 불러온다.
 BEV3는 엑셀 불량 소요 수식의 ST 매핑을 같은 PART NO에 덧씌운다.
 """
 
@@ -226,6 +226,22 @@ def _product_group_key(product: Product) -> str:
     return (product.code or "").strip() or (product.name or "").strip()
 
 
+def _is_subsidiary_item(item: Item) -> bool:
+    """PSI 대상 부자재 여부.
+
+    엑셀 PSI/부자재BOM에 해당하는 구매 부자재는 품목그룹 일반구매로 등록된다.
+    구분(division)·그룹명에 '부자재'가 있으면 포함한다. 양산품·치공구는 제외한다.
+    """
+    if (item.use_status or "").strip() != "사용":
+        return False
+    group = (item.group_name or "").strip()
+    division = (item.division or "").strip()
+    blob = f"{group} {division}"
+    if "부자재" in blob:
+        return True
+    return group == "일반구매"
+
+
 def _vendor_name_for_item(db: Session, item_id: int, cache: dict[int, str]) -> str:
     if item_id in cache:
         return cache[item_id]
@@ -244,7 +260,7 @@ def _vendor_name_for_item(db: Session, item_id: int, cache: dict[int, str]) -> s
 
 
 def _bom_parts_for_project(db: Session, project: str) -> list[dict]:
-    """프로젝트 최신(말단) 제품 BOM에서 자재 PART NO 목록을 만든다."""
+    """프로젝트 최신(말단) 제품 BOM에서 부자재 PART NO만 만든다."""
     tips = tip_products_for_project(db, project)
     if not tips:
         tips = [
@@ -271,6 +287,8 @@ def _bom_parts_for_project(db: Session, project: str) -> list[dict]:
         product = bom_to_product.get(line.bom_id)
         item = items.get(line.component_item_id)
         if product is None or item is None:
+            continue
+        if not _is_subsidiary_item(item):
             continue
         code = (item.code or "").strip().upper()
         if not code:
@@ -325,7 +343,7 @@ def _bom_usages_for_project(db: Session, project: str) -> dict[str, list[dict]]:
 
 
 def _import_from_project_bom(db: Session, project: str, *, only_missing: bool = True) -> int:
-    """프로젝트 제품 BOM 자재를 PSI PART NO로 등록하고 양품 소요(good)를 맞춘다.
+    """프로젝트 제품 BOM의 부자재만 PSI PART NO로 등록하고 양품 소요(good)를 맞춘다.
 
     기존 불량(ST) 매핑은 유지한다. only_missing이면 없는 PART만 추가하고
     이미 있는 자재의 양품 소요만 갱신한다.
@@ -628,7 +646,7 @@ def psi_board(
     input_keys = _input_keys(project_name)
     existing = db.scalar(select(PsiItem).where(PsiItem.project == project_name).limit(1))
     if existing is None:
-        # 프로젝트 제품 BOM 자재 PART NO를 기본으로 등록
+        # 프로젝트 제품 BOM 부자재 PART NO를 기본으로 등록
         _import_from_project_bom(db, project_name, only_missing=False)
         if _is_bev3(project_name):
             # BOM에 없는 엑셀 PART도 보강하고, ST 불량 매핑을 덧씌운다
@@ -827,7 +845,7 @@ def import_psi_from_bom(
     authorization: str | None = Header(default=None),
     db: Session = Depends(db_session),
 ) -> dict:
-    """프로젝트 제품 BOM 자재 PART NO를 PSI에 불러온다."""
+    """프로젝트 제품 BOM 부자재 PART NO를 PSI에 불러온다."""
     user = actor_name(authorization)
     require_buyer(authorization)
     project_name = (project or "").strip()
@@ -839,14 +857,14 @@ def import_psi_from_bom(
         _apply_bev3_catalog(db, only_missing=True)
         overlay = _overlay_bev3_defect_from_catalog(db)
     if added == 0 and overlay == 0:
-        raise AppError("empty_bom", "이 프로젝트 제품에 BOM 자재가 없습니다.")
+        raise AppError("empty_bom", "이 프로젝트 BOM에 부자재(일반구매) 품목이 없습니다.")
     audit = add_audit(
         db,
         user=user,
         action="등록",
         target=project_name,
         after=f"bom={added},st={overlay}",
-        note="PSI BOM PART NO 불러오기",
+        note="PSI 부자재 BOM 불러오기",
     )
     db.commit()
     db.refresh(audit)
