@@ -383,9 +383,9 @@
             run: savePsiBoard
           },
           "|",
-          { label: "부자재추가", run: addPsiItem },
+          { label: "추가", run: addPsiItem },
           {
-            label: "부자재삭제",
+            label: "삭제",
             kind: "danger",
             enable: () => !!(state.psiBoard && (state.psiBoard.items || []).length),
             run: deletePsiItemPrompt
@@ -6056,41 +6056,168 @@
       .catch((error) => toast(error.message || "PSI 저장에 실패했습니다."));
   }
 
+  function isPsiSubsidiaryItem(item) {
+    if (!item || item.draft) return false;
+    if ((item.use || "") !== "사용") return false;
+    if (String(item.group || "").trim() !== "양산품") return false;
+    return String(item.division || "").includes("부자재");
+  }
+
+  function markPsiMetaDirty(item) {
+    if (!item || !item.part_no) return;
+    if (!Object.prototype.hasOwnProperty.call(state.psiMetaDirty, item.part_no)) {
+      state.psiMetaDirty[item.part_no] = Number(item.opening_stock || 0);
+    }
+  }
+
+  function closePsiAddModal() {
+    const modal = $("psi-add-modal");
+    if (modal) modal.hidden = true;
+  }
+
+  function ensurePsiAddModal() {
+    let modal = $("psi-add-modal");
+    if (modal && $("psi-add-list")) return modal;
+    if (modal) modal.remove();
+    modal = el("div", { class: "group-modal", id: "psi-add-modal", hidden: true });
+    const card = el("div", {
+      class: "group-card",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-labelledby": "psi-add-modal-title",
+      style: "width:min(560px,94vw);"
+    });
+    const head = el("div", { class: "group-head" });
+    head.append(
+      el("h2", { id: "psi-add-modal-title" }, "PSI 부자재 추가"),
+      el("button", { type: "button", class: "btn", id: "psi-add-modal-close" }, "닫기")
+    );
+    const search = el("input", {
+      id: "psi-add-search",
+      type: "search",
+      placeholder: "양산품·부자재 코드/품명/규격 검색",
+      autocomplete: "off"
+    });
+    const hint = el(
+      "p",
+      { class: "group-hint" },
+      "품목그룹 양산품 · 구분이 부자재인 품목만 추가할 수 있습니다. 이미 등록된 항목은 목록에서 제외됩니다."
+    );
+    const list = el("div", { class: "group-list", id: "psi-add-list" });
+    card.append(head, search, hint, list);
+    modal.append(card);
+    document.body.append(modal);
+    $("psi-add-modal-close").addEventListener("click", closePsiAddModal);
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) closePsiAddModal();
+    });
+    search.addEventListener("input", () => paintPsiAddList());
+    return modal;
+  }
+
+  function psiAddCandidates(needle) {
+    const project = state.psiProject || "";
+    const registered = new Set(
+      ((state.psiBoard && state.psiBoard.items) || []).map((row) => String(row.part_no || "").trim().toUpperCase())
+    );
+    const q = String(needle || "").trim().toLowerCase();
+    return data.items
+      .filter((item) => isPsiSubsidiaryItem(item))
+      .filter((item) => !registered.has(String(item.code || "").trim().toUpperCase()))
+      .filter((item) => {
+        if (!q) return true;
+        return (item.code + " " + item.name + " " + (item.spec || "") + " " + (item.division || ""))
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) => String(a.code).localeCompare(String(b.code)))
+      .slice(0, 80)
+      .map((item) => {
+        const contractVendor = (data.prices || []).find(
+          (price) =>
+            !price.draft &&
+            String(price.code || "").toUpperCase() === String(item.code || "").toUpperCase() &&
+            ["적용중", "검토완료", "승인대기", "작성"].indexOf(price.status) >= 0
+        );
+        return {
+          code: item.code,
+          name: item.name || "",
+          spec: item.spec || item.name || "",
+          division: item.division || "",
+          vendor_name: contractVendor ? contractVendor.vendor || "" : "",
+          project: project
+        };
+      });
+  }
+
+  function paintPsiAddList() {
+    const list = $("psi-add-list");
+    const search = $("psi-add-search");
+    if (!list) return;
+    list.replaceChildren();
+    const rows = psiAddCandidates(search ? search.value : "");
+    if (!rows.length) {
+      list.append(el("div", { class: "lookup-empty" }, "추가할 양산품·부자재가 없습니다."));
+      return;
+    }
+    rows.forEach((row) => {
+      const line = el("div", { class: "group-row", style: "justify-content:space-between;" });
+      const label = el(
+        "div",
+        { style: "flex:1;min-width:0;font-size:13px;" },
+        el("div", {}, row.code + "  " + (row.name || "")),
+        el(
+          "div",
+          { style: "color:#5a6f82;font-size:12px;" },
+          (row.vendor_name ? row.vendor_name + " · " : "") + (row.spec || row.division || "")
+        )
+      );
+      const btn = el("button", { type: "button", class: "btn primary" }, "추가");
+      btn.addEventListener("click", () => submitPsiAddItem(row));
+      line.append(label, btn);
+      list.append(line);
+    });
+  }
+
+  function submitPsiAddItem(row) {
+    const project = state.psiProject || row.project || "";
+    if (!project || !row.code) {
+      toast("프로젝트와 PART NO가 필요합니다.");
+      return;
+    }
+    fetch(apiBase() + "/psi/items", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        project: project,
+        part_no: row.code,
+        vendor_name: String(row.vendor_name || "").trim(),
+        spec: String(row.spec || "").trim(),
+        opening_stock: 0
+      })
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "부자재를 추가하지 못했습니다.");
+        toast(row.code + " 부자재를 추가했습니다.");
+        closePsiAddModal();
+        loadPsiBoard(false);
+      })
+      .catch((error) => toast(error.message || "부자재를 추가하지 못했습니다."));
+  }
+
   function addPsiItem() {
     const project = state.psiProject || materialProjectNames()[0] || "";
     if (!project) {
       toast("프로젝트를 먼저 선택하세요.");
       return;
     }
-    const partNo = window.prompt("PART NO를 입력하세요.");
-    if (partNo == null) return;
-    const code = String(partNo || "").trim();
-    if (!code) {
-      toast("PART NO가 필요합니다.");
-      return;
-    }
-    const vendor = window.prompt("업체명 (선택)") || "";
-    const spec = window.prompt("규격 (선택)") || "";
-    const openingRaw = window.prompt("기초재고 (숫자, 기본 0)", "0");
-    if (openingRaw == null) return;
-    fetch(apiBase() + "/psi/items", {
-      method: "POST",
-      headers: authHeaders(true),
-      body: JSON.stringify({
-        project: project,
-        part_no: code,
-        vendor_name: String(vendor).trim(),
-        spec: String(spec).trim(),
-        opening_stock: Number(openingRaw || 0) || 0
-      })
-    })
-      .then(async (response) => {
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.message || "부자재를 추가하지 못했습니다.");
-        toast("부자재를 추가했습니다.");
-        loadPsiBoard(false);
-      })
-      .catch((error) => toast(error.message || "부자재를 추가하지 못했습니다."));
+    const modal = ensurePsiAddModal();
+    const search = $("psi-add-search");
+    if (search) search.value = "";
+    paintPsiAddList();
+    modal.hidden = false;
+    if (search) search.focus();
   }
 
   function deletePsiItem(partNo) {
@@ -6145,7 +6272,8 @@
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.message || "BOM 불러오기에 실패했습니다.");
-        toast("부자재 PART " + (body.items || 0) + "건 반영");
+        const purged = body.purged ? " · 비부자재정리 " + body.purged : "";
+        toast("부자재 PART " + (body.items || 0) + "건 반영" + purged);
         loadPsiBoard(false);
       })
       .catch((error) => toast(error.message || "BOM 불러오기에 실패했습니다."));
@@ -6160,7 +6288,16 @@
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.message || "BEV3 동기화에 실패했습니다.");
-        toast("BOM " + (body.bom_items || 0) + " · 엑셀보강 " + (body.excel_items || 0) + " · ST " + (body.st_overlay || 0));
+        const purged = body.purged ? " · 정리 " + body.purged : "";
+        toast(
+          "BOM " +
+            (body.bom_items || 0) +
+            " · 엑셀보강 " +
+            (body.excel_items || 0) +
+            " · ST " +
+            (body.st_overlay || 0) +
+            purged
+        );
         state.psiProject = "BEV3";
         loadPsiBoard(false);
       })
@@ -6240,7 +6377,11 @@
     const rows = board.rows || [];
     const template = board.template || "general";
     if (!items.length) {
-      return el("div", { class: "material-empty" }, "등록된 PSI 부자재가 없습니다. [부자재BOM]으로 불러오거나 자재를 추가하세요.");
+      return el(
+        "div",
+        { class: "material-empty" },
+        "등록된 양산품·부자재가 없습니다. [추가] 또는 [부자재BOM]으로 등록하세요."
+      );
     }
     const table = el("table", { class: "grid material-board" });
     const thead = el("thead");
@@ -6268,6 +6409,34 @@
           const openingValue = Object.prototype.hasOwnProperty.call(state.psiMetaDirty, item.part_no)
             ? state.psiMetaDirty[item.part_no]
             : (item.opening_stock || 0);
+          const vendorInput = el("input", {
+            class: "material-pack",
+            type: "text",
+            value: item.vendor_name || "",
+            placeholder: "업체",
+            style: "width:100%;margin-top:2px;"
+          });
+          vendorInput.addEventListener("input", () => {
+            item.vendor_name = vendorInput.value;
+            markPsiMetaDirty(item);
+            vendorInput.classList.add("is-dirty");
+            renderCommand();
+            renderStatus();
+          });
+          const specInput = el("input", {
+            class: "material-pack",
+            type: "text",
+            value: item.spec || "",
+            placeholder: "규격",
+            style: "width:100%;margin-top:2px;"
+          });
+          specInput.addEventListener("input", () => {
+            item.spec = specInput.value;
+            markPsiMetaDirty(item);
+            specInput.classList.add("is-dirty");
+            renderCommand();
+            renderStatus();
+          });
           const openingInput = el("input", {
             class: "material-pack",
             type: "number",
@@ -6292,9 +6461,9 @@
             deletePsiItem(item.part_no);
           });
           cell.append(
-            el("div", {}, item.part_no || ""),
-            el("div", {}, item.vendor_name || ""),
-            el("div", {}, item.spec || ""),
+            el("div", { style: "font-weight:600;" }, item.part_no || ""),
+            vendorInput,
+            specInput,
             el("div", { style: "margin-top:4px;font-weight:500;" }, "기초재고 "),
             openingInput,
             el("div", {}, removeBtn)

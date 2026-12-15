@@ -3,7 +3,11 @@
 - BEV3: 양품 소요량 / 불량 소요량 / 입고수량 / 재고현황 (PSI 정리)
 - 그 외: 소요량 / 입고 / 재고현황 (CSS50V PSI 정리)
 
-PSI는 부자재만 쓴다. PART NO는 프로젝트 제품 BOM 중 양산품·구분(부자재)만 불러온다.
+PSI 자재는 품목 마스터의 양산품·구분(부자재)만 허용한다.
+- 추가: 양산품·부자재 품목만 등록
+- 수정: 업체/규격/기초재고·일자 수량
+- 삭제: PSI에서 제거(+제외 목록)
+BOM/엑셀 동기화도 같은 범위만 넣고, 이미 등록된 비부자재는 보드 조회 시 정리한다.
 BEV3는 엑셀 불량 소요 수식의 ST 매핑을 같은 PART NO에 덧씌운다.
 """
 
@@ -13,7 +17,7 @@ from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -238,6 +242,71 @@ def _is_subsidiary_item(item: Item) -> bool:
     if group != "양산품":
         return False
     return "부자재" in division
+
+
+def _find_item_by_code(db: Session, part_no: str) -> Item | None:
+    code = (part_no or "").strip().upper()
+    if not code:
+        return None
+    return db.scalar(select(Item).where(func.upper(Item.code) == code))
+
+
+def _require_subsidiary_item(db: Session, part_no: str) -> Item:
+    item = _find_item_by_code(db, part_no)
+    if item is None or not _is_subsidiary_item(item):
+        raise AppError(
+            "not_subsidiary",
+            "PSI에는 품목그룹 양산품·구분이 부자재인 품목만 등록할 수 있습니다.",
+        )
+    return item
+
+
+def _delete_psi_part_rows(db: Session, project: str, part_no: str) -> None:
+    for entry in db.scalars(
+        select(PsiEntry).where(PsiEntry.project == project, PsiEntry.part_no == part_no)
+    ).all():
+        db.delete(entry)
+    for usage in db.scalars(
+        select(PsiItemUsage).where(PsiItemUsage.project == project, PsiItemUsage.part_no == part_no)
+    ).all():
+        db.delete(usage)
+    row = db.scalar(select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no))
+    if row is not None:
+        db.delete(row)
+
+
+def _purge_non_subsidiary(db: Session, project: str) -> int:
+    """양산품·부자재가 아닌 PSI 자재를 제거한다(제외 목록에는 넣지 않음)."""
+    project_name = (project or "").strip()
+    removed = 0
+    for row in list(db.scalars(select(PsiItem).where(PsiItem.project == project_name)).all()):
+        catalog = _find_item_by_code(db, row.part_no)
+        if catalog is not None and _is_subsidiary_item(catalog):
+            continue
+        _delete_psi_part_rows(db, project_name, row.part_no)
+        removed += 1
+    return removed
+
+
+def _subsidiary_catalog(db: Session, *, q: str = "") -> list[Item]:
+    needle = (q or "").strip().lower()
+    rows = list(
+        db.scalars(
+            select(Item).where(
+                Item.use_status == "사용",
+                Item.group_name == "양산품",
+                Item.division.contains("부자재"),
+            )
+        ).all()
+    )
+    if needle:
+        rows = [
+            item
+            for item in rows
+            if needle in f"{item.code} {item.name} {item.spec or ''} {item.division or ''}".lower()
+        ]
+    rows.sort(key=lambda item: (item.code or "").upper())
+    return rows
 
 
 def _vendor_name_for_item(db: Session, item_id: int, cache: dict[int, str]) -> str:
@@ -586,10 +655,10 @@ def _build_good_tables(items_out: list[dict]) -> list[dict]:
 
 
 def _apply_bev3_catalog(db: Session, *, only_missing: bool = False) -> int:
-    """BEV3 PSI 정리 시트의 PART NO·업체·규격·ST 소요를 등록한다.
+    """BEV3 엑셀 카탈로그 중 양산품·부자재 PART만 등록/갱신한다.
 
     only_missing=True 이면 없는 PART NO만 추가하고, 기존 행은 유지한다.
-    삭제(제외)한 PART는 다시 넣지 않는다.
+    삭제(제외)한 PART·비부자재는 넣지 않는다.
     """
     project = "BEV3"
     excluded = _excluded_part_nos(db, project)
@@ -598,14 +667,17 @@ def _apply_bev3_catalog(db: Session, *, only_missing: bool = False) -> int:
         part_no = _clean_part_no(str(item["part_no"]))
         if part_no in excluded:
             continue
+        catalog = _find_item_by_code(db, part_no)
+        if catalog is None or not _is_subsidiary_item(catalog):
+            continue
         row = db.scalar(select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no))
         if row is None:
             row = PsiItem(project=project, part_no=part_no, opening_stock=0)
             db.add(row)
         elif only_missing:
             continue
-        row.vendor_name = str(item.get("vendor_name") or "")[:100]
-        row.spec = str(item.get("spec") or "")[:120]
+        row.vendor_name = (str(item.get("vendor_name") or "") or _vendor_name_for_item(db, catalog.id, {}))[:100]
+        row.spec = (str(item.get("spec") or "") or (catalog.spec or catalog.name or ""))[:120]
         row.sort_order = index + 1
         row.updated_at = datetime.utcnow()
         usages = [
@@ -668,14 +740,19 @@ def psi_board(
     day_keys = [day.isoformat() for day in days]
     rows = _rows_for(project_name)
     input_keys = _input_keys(project_name)
+    # 양산품·부자재만 유지: 잘못 들어온 전체 자재는 조회 시 정리
+    purged = _purge_non_subsidiary(db, project_name)
     existing = db.scalar(select(PsiItem).where(PsiItem.project == project_name).limit(1))
+    seeded = False
     if existing is None:
         # 프로젝트 제품 BOM 부자재 PART NO를 기본으로 등록
         _import_from_project_bom(db, project_name, only_missing=False)
         if _is_bev3(project_name):
-            # BOM에 없는 엑셀 PART도 보강하고, ST 불량 매핑을 덧씌운다
+            # 엑셀에 있는 양산품·부자재만 보강 + ST 불량 매핑
             _apply_bev3_catalog(db, only_missing=True)
             _overlay_bev3_defect_from_catalog(db)
+        seeded = True
+    if purged or seeded:
         db.commit()
     items = list(
         db.scalars(
@@ -803,6 +880,41 @@ def save_psi_cells(
     return {"saved": saved, "audit": audit_public(audit)}
 
 
+@router.get("/psi/subsidiary-items")
+def list_psi_subsidiary_items(
+    project: str | None = Query(default=None),
+    q: str = Query(default=""),
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    """PSI에 추가 가능한 양산품·부자재 품목 목록."""
+    require_buyer(authorization)
+    project_name = (project or "").strip()
+    registered: set[str] = set()
+    if project_name:
+        registered = {
+            (row.part_no or "").strip().upper()
+            for row in db.scalars(select(PsiItem).where(PsiItem.project == project_name)).all()
+            if (row.part_no or "").strip()
+        }
+    vendor_cache: dict[int, str] = {}
+    items = []
+    for item in _subsidiary_catalog(db, q=q):
+        code = (item.code or "").strip().upper()
+        items.append(
+            {
+                "code": item.code,
+                "name": item.name or "",
+                "spec": (item.spec or item.name or "")[:120],
+                "division": item.division or "",
+                "group": item.group_name or "",
+                "vendor_name": _vendor_name_for_item(db, item.id, vendor_cache),
+                "registered": code in registered,
+            }
+        )
+    return {"project": project_name, "items": items, "count": len(items)}
+
+
 @router.post("/psi/items")
 def upsert_psi_item(
     body: PsiItemBody,
@@ -815,6 +927,7 @@ def upsert_psi_item(
     part_no = _clean_part_no(body.part_no)
     if not project:
         raise AppError("invalid_item", "프로젝트와 PART NO가 필요합니다.")
+    catalog = _require_subsidiary_item(db, part_no)
     _clear_exclusion(db, project, part_no)
     row = db.scalar(select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no))
     created = False
@@ -822,18 +935,18 @@ def upsert_psi_item(
         row = PsiItem(project=project, part_no=part_no)
         db.add(row)
         created = True
-    row.vendor_name = (body.vendor_name or "").strip()[:100]
-    row.spec = (body.spec or "").strip()[:120]
+    vendor = (body.vendor_name or "").strip()
+    spec = (body.spec or "").strip()
+    if not vendor:
+        vendor = _vendor_name_for_item(db, catalog.id, {})
+    if not spec:
+        spec = (catalog.spec or catalog.name or "").strip()
+    row.vendor_name = vendor[:100]
+    row.spec = spec[:120]
     row.opening_stock = float(body.opening_stock or 0)
     row.sort_order = int(body.sort_order or 0)
     row.note = (body.note or "").strip()[:200]
     row.updated_at = datetime.utcnow()
-    # 품목 마스터에 있으면 빈 규격/업체 보완
-    if not row.spec or not row.vendor_name:
-        catalog = db.scalar(select(Item).where(Item.code == part_no))
-        if catalog is not None:
-            if not row.spec:
-                row.spec = (catalog.spec or catalog.name or "")[:120]
     _replace_usages(db, project, part_no, body.usages)
     audit = add_audit(
         db,
@@ -876,25 +989,32 @@ def import_psi_from_bom(
     project_name = (project or "").strip()
     if not project_name:
         raise AppError("invalid_project", "프로젝트를 선택하세요.")
+    purged = _purge_non_subsidiary(db, project_name)
     # 관리 목록 유지: 없는 부자재만 추가, 삭제(제외)한 PART는 건너뜀
     added = _import_from_project_bom(db, project_name, only_missing=True)
     overlay = 0
     if _is_bev3(project_name):
         _apply_bev3_catalog(db, only_missing=True)
         overlay = _overlay_bev3_defect_from_catalog(db)
-    if added == 0 and overlay == 0:
+    if added == 0 and overlay == 0 and purged == 0:
         raise AppError("empty_bom", "추가할 양산품·부자재가 없거나 모두 제외되었습니다.")
     audit = add_audit(
         db,
         user=user,
         action="등록",
         target=project_name,
-        after=f"bom={added},st={overlay}",
+        after=f"bom={added},st={overlay},purged={purged}",
         note="PSI 부자재 BOM 불러오기",
     )
     db.commit()
     db.refresh(audit)
-    return {"project": project_name, "items": added, "st_overlay": overlay, "audit": audit_public(audit)}
+    return {
+        "project": project_name,
+        "items": added,
+        "purged": purged,
+        "st_overlay": overlay,
+        "audit": audit_public(audit),
+    }
 
 
 @router.post("/psi/seed-bev3")
@@ -906,6 +1026,7 @@ def seed_bev3_psi(
     user = actor_name(authorization)
     require_buyer(authorization)
     project = "BEV3"
+    purged = _purge_non_subsidiary(db, project)
     bom_count = _import_from_project_bom(db, project, only_missing=True)
     excel_count = _apply_bev3_catalog(db, only_missing=True)
     overlay = _overlay_bev3_defect_from_catalog(db)
@@ -914,7 +1035,7 @@ def seed_bev3_psi(
         user=user,
         action="등록",
         target="BEV3",
-        after=f"bom={bom_count},excel={excel_count},st={overlay}",
+        after=f"bom={bom_count},excel={excel_count},st={overlay},purged={purged}",
         note="PSI BEV3 BOM+엑셀 ST 동기화",
     )
     db.commit()
@@ -924,6 +1045,7 @@ def seed_bev3_psi(
         "items": bom_count + excel_count,
         "bom_items": bom_count,
         "excel_items": excel_count,
+        "purged": purged,
         "st_overlay": overlay,
         "audit": audit_public(audit),
     }
@@ -943,15 +1065,7 @@ def delete_psi_item(
     row = db.scalar(select(PsiItem).where(PsiItem.project == project_name, PsiItem.part_no == code))
     if row is None:
         raise AppError("not_found", "자재를 찾을 수 없습니다.", 404)
-    for entry in db.scalars(
-        select(PsiEntry).where(PsiEntry.project == project_name, PsiEntry.part_no == code)
-    ).all():
-        db.delete(entry)
-    for usage in db.scalars(
-        select(PsiItemUsage).where(PsiItemUsage.project == project_name, PsiItemUsage.part_no == code)
-    ).all():
-        db.delete(usage)
-    db.delete(row)
+    _delete_psi_part_rows(db, project_name, code)
     # BOM/엑셀 동기화 때 다시 안 올라오게 제외
     excluded = db.scalar(
         select(PsiItemExclusion).where(
