@@ -373,8 +373,7 @@
       }
       if (isPsiView()) {
         const dirty = Object.keys(state.psiDirty).length + Object.keys(state.psiMetaDirty).length;
-        const isBev3 = String(state.psiProject || "").toUpperCase() === "BEV3";
-        const cmds = [
+        return [
           { label: "조회", kind: "primary", run: () => loadPsiBoard(true) },
           {
             label: dirty ? "저장(" + dirty + ")" : "저장",
@@ -390,12 +389,6 @@
             enable: () => !!(state.psiBoard && (state.psiBoard.items || []).length),
             run: deletePsiItemPrompt
           },
-          { label: "부자재BOM", run: importPsiFromBom }
-        ];
-        if (isBev3) {
-          cmds.push({ label: "엑셀ST동기화", run: seedBev3Psi });
-        }
-        cmds.push(
           "|",
           {
             label: "이번주",
@@ -413,8 +406,7 @@
           },
           "|",
           { label: "인쇄", enable: () => !!(state.psiBoard && (state.psiBoard.items || []).length), run: printCurrent }
-        );
-        return cmds;
+        ];
       }
       const order = selectedOrder();
       return [
@@ -6258,57 +6250,11 @@
     deletePsiItem(partNo);
   }
 
-  function importPsiFromBom() {
-    const project = state.psiProject || materialProjectNames()[0] || "";
-    if (!project) {
-      toast("프로젝트를 먼저 선택하세요.");
-      return;
-    }
-    if (!window.confirm(project + " BOM의 양산품·부자재 중, 아직 없는 PART만 추가할까요?\n(삭제한 부자재·기존 기초재고·일자 수량은 유지됩니다)")) return;
-    fetch(apiBase() + "/psi/import-bom?project=" + encodeURIComponent(project), {
-      method: "POST",
-      headers: authHeaders(true)
-    })
-      .then(async (response) => {
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.message || "BOM 불러오기에 실패했습니다.");
-        const purged = body.purged ? " · 비부자재정리 " + body.purged : "";
-        toast("부자재 PART " + (body.items || 0) + "건 반영" + purged);
-        loadPsiBoard(false);
-      })
-      .catch((error) => toast(error.message || "BOM 불러오기에 실패했습니다."));
-  }
-
-  function seedBev3Psi() {
-    if (!window.confirm("BEV3: 제품 BOM PART + 엑셀 ST 불량 소요 매핑을 다시 맞출까요?\n(기초재고·일자 수량은 유지됩니다)")) return;
-    fetch(apiBase() + "/psi/seed-bev3", {
-      method: "POST",
-      headers: authHeaders(true)
-    })
-      .then(async (response) => {
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.message || "BEV3 동기화에 실패했습니다.");
-        const purged = body.purged ? " · 정리 " + body.purged : "";
-        toast(
-          "BOM " +
-            (body.bom_items || 0) +
-            " · 엑셀보강 " +
-            (body.excel_items || 0) +
-            " · ST " +
-            (body.st_overlay || 0) +
-            purged
-        );
-        state.psiProject = "BEV3";
-        loadPsiBoard(false);
-      })
-      .catch((error) => toast(error.message || "BEV3 동기화에 실패했습니다."));
-  }
-
   function buildPsiStTables(board) {
     const stTables = board.st_tables || [];
     const goodTables = board.good_tables || [];
     if (!stTables.length && !goodTables.length) {
-      return el("div", { class: "material-empty" }, "ST 소요 매핑이 없습니다. [BEV3시드]로 엑셀 수식 기준 매핑을 등록하세요.");
+      return el("div", { class: "material-empty" }, "ST 소요 매핑이 없습니다. 양산품·부자재를 추가하면 ST 매핑을 맞출 수 있습니다.");
     }
     const root = el("div", { class: "psi-st-root" });
     if (stTables.length) {
@@ -6380,7 +6326,7 @@
       return el(
         "div",
         { class: "material-empty" },
-        "등록된 양산품·부자재가 없습니다. [추가] 또는 [부자재BOM]으로 등록하세요."
+        "등록된 양산품·부자재가 없습니다. [추가]로 등록하세요."
       );
     }
     const table = el("table", { class: "grid material-board" });
