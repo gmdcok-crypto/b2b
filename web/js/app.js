@@ -6071,7 +6071,7 @@
           body: JSON.stringify(meta)
         }).then(async (response) => {
           const body = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(body.message || "출하수량 저장에 실패했습니다.");
+          if (!response.ok) throw new Error(body.message || "메타 저장에 실패했습니다.");
           return body;
         })
       );
