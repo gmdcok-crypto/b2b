@@ -386,7 +386,7 @@
           { label: "자재추가", run: addPsiItem }
         ];
         if (isBev3) {
-          cmds.push({ label: "BEV3시드", run: seedBev3Psi });
+          cmds.push({ label: "엑셀PART동기화", run: seedBev3Psi });
         }
         cmds.push(
           "|",
@@ -6063,19 +6063,19 @@
   }
 
   function seedBev3Psi() {
-    if (!window.confirm("BEV3 PSI 정리 시트의 자재·양품/불량(ST) 소요 매핑을 등록·갱신할까요?")) return;
+    if (!window.confirm("BEV3 엑셀 PSI 정리 시트의 PART NO·업체·규격·ST 소요를 다시 맞출까요?\n(기초재고·일자 수량은 유지됩니다)")) return;
     fetch(apiBase() + "/psi/seed-bev3", {
       method: "POST",
       headers: authHeaders(true)
     })
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.message || "BEV3 시드에 실패했습니다.");
-        toast("BEV3 자재 " + (body.items || 0) + "건 시드 완료");
+        if (!response.ok) throw new Error(body.message || "엑셀 PART 동기화에 실패했습니다.");
+        toast("엑셀 PART NO " + (body.items || 0) + "건 반영");
         state.psiProject = "BEV3";
         loadPsiBoard(false);
       })
-      .catch((error) => toast(error.message || "BEV3 시드에 실패했습니다."));
+      .catch((error) => toast(error.message || "엑셀 PART 동기화에 실패했습니다."));
   }
 
   function formatPsiUsageList(rows) {

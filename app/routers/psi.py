@@ -395,6 +395,37 @@ def _build_good_tables(items_out: list[dict]) -> list[dict]:
     return tables
 
 
+def _apply_bev3_catalog(db: Session, *, only_missing: bool = False) -> int:
+    """BEV3 PSI 정리 시트의 PART NO·업체·규격·ST 소요를 등록한다.
+
+    only_missing=True 이면 없는 PART NO만 추가하고, 기존 행은 유지한다.
+    """
+    project = "BEV3"
+    upserted = 0
+    for index, item in enumerate(BEV3_PSI_CATALOG):
+        part_no = _clean_part_no(str(item["part_no"]))
+        row = db.scalar(select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no))
+        if row is None:
+            row = PsiItem(project=project, part_no=part_no, opening_stock=0)
+            db.add(row)
+        elif only_missing:
+            continue
+        row.vendor_name = str(item.get("vendor_name") or "")[:100]
+        row.spec = str(item.get("spec") or "")[:120]
+        row.sort_order = index + 1
+        row.updated_at = datetime.utcnow()
+        usages = [
+            PsiUsageBody(kind="good", ref_key=ref, qty_per=qty)
+            for ref, qty in item.get("good") or []
+        ] + [
+            PsiUsageBody(kind="defect", ref_key=ref, qty_per=qty)
+            for ref, qty in item.get("defect") or []
+        ]
+        _replace_usages(db, project, part_no, usages)
+        upserted += 1
+    return upserted
+
+
 @router.get("/psi/projects")
 def list_psi_projects(
     authorization: str | None = Header(default=None),
@@ -443,6 +474,12 @@ def psi_board(
     day_keys = [day.isoformat() for day in days]
     rows = _rows_for(project_name)
     input_keys = _input_keys(project_name)
+    if _is_bev3(project_name):
+        existing = db.scalar(select(PsiItem).where(PsiItem.project == project_name).limit(1))
+        if existing is None:
+            # 엑셀 PSI 정리 PART NO를 기본 자재로 자동 등록
+            _apply_bev3_catalog(db, only_missing=False)
+            db.commit()
     items = list(
         db.scalars(
             select(PsiItem)
@@ -505,8 +542,8 @@ def psi_board(
         "st_tables": st_tables,
         "good_tables": good_tables,
         "st_mapping_note": (
-            "BEV3 불량 소요량 수식(=ST불량×소요)으로 ST별 자재 소요 테이블을 만듭니다. "
-            "예: 76C_1ST에는 Orifice Ø1-Ø6×1, Plug Ø10.63×2 등이 들어갑니다."
+            "BEV3 PSI는 엑셀『BEV3 PSI 정리』시트의 PART NO를 그대로 씁니다. "
+            "불량 소요 수식(=ST불량×소요)으로 ST별 자재 테이블을 만듭니다."
             if _is_bev3(project_name)
             else "일반 프로젝트 PSI는 소요·입고·재고만 관리합니다."
         ),
@@ -640,37 +677,18 @@ def seed_bev3_psi(
     authorization: str | None = Header(default=None),
     db: Session = Depends(db_session),
 ) -> dict:
-    """BEV3 PSI 정리 시트 자재·양품/불량(ST) 소요 매핑을 등록·갱신한다."""
+    """BEV3 PSI 정리 시트의 PART NO·ST 소요 매핑을 다시 맞춘다."""
     user = actor_name(authorization)
     require_buyer(authorization)
     project = "BEV3"
-    upserted = 0
-    for index, item in enumerate(BEV3_PSI_CATALOG):
-        part_no = _clean_part_no(str(item["part_no"]))
-        row = db.scalar(select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no))
-        if row is None:
-            row = PsiItem(project=project, part_no=part_no)
-            db.add(row)
-        row.vendor_name = str(item.get("vendor_name") or "")[:100]
-        row.spec = str(item.get("spec") or "")[:120]
-        row.sort_order = index + 1
-        row.updated_at = datetime.utcnow()
-        usages = [
-            PsiUsageBody(kind="good", ref_key=ref, qty_per=qty)
-            for ref, qty in item.get("good") or []
-        ] + [
-            PsiUsageBody(kind="defect", ref_key=ref, qty_per=qty)
-            for ref, qty in item.get("defect") or []
-        ]
-        _replace_usages(db, project, part_no, usages)
-        upserted += 1
+    upserted = _apply_bev3_catalog(db, only_missing=False)
     audit = add_audit(
         db,
         user=user,
         action="등록",
         target="BEV3",
         after=f"{upserted}자재",
-        note="PSI BEV3 시드(ST소요 매핑)",
+        note="PSI BEV3 엑셀 PART NO 시드",
     )
     db.commit()
     db.refresh(audit)
