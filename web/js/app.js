@@ -1000,6 +1000,8 @@
           input = fieldItemLookup(record, field);
         } else if (field.lookup === "vendor" && editable) {
           input = fieldVendorLookup(record, field);
+        } else if (field.lookup === "project" && editable) {
+          input = fieldProjectLookup(record, field);
         } else if (field.options && editable) {
           input = fieldSelect(record, field);
         } else {
@@ -1511,7 +1513,7 @@
           { label: "회사", key: "company", edit: true, options: companies }
         ],
         [{ label: "제품명", key: "name", edit: true, span: true }],
-        [{ label: "프로젝트", key: "project", edit: true, span: true }],
+        [{ label: "프로젝트", key: "project", edit: true, span: true, lookup: "project" }],
         [{ label: "원제품코드", key: "prev_code", edit: true, span: true }],
         [{
           label: "설변계보",
@@ -1598,7 +1600,7 @@
               syncListRow(row);
             }
           }],
-          [{ label: "프로젝트", key: "project", edit: true, span: true }],
+          [{ label: "프로젝트", key: "project", edit: true, span: true, lookup: "project" }],
           [{
             label: "BOM",
             span: true,
@@ -4784,6 +4786,119 @@
       renderStatus();
     });
     return node;
+  }
+
+  function fieldProjectLookup(record, field) {
+    const root = el("div", { class: "lookup" });
+    const input = el("input", {
+      type: "search",
+      "data-field": field.key,
+      value: record[field.key] || "",
+      placeholder: "프로젝트명·코드 검색 (사전 선택 또는 직접 입력)",
+      autocomplete: "off"
+    });
+    const list = el("div", { class: "lookup-list", hidden: true });
+    let active = -1;
+    let matches = [];
+
+    function closeList() {
+      list.hidden = true;
+      list.replaceChildren();
+      active = -1;
+      matches = [];
+    }
+
+    function paintList() {
+      list.replaceChildren();
+      if (!matches.length) {
+        list.append(el("div", { class: "lookup-empty" }, "일치하는 프로젝트가 없습니다. 직접 입력도 가능합니다."));
+        list.hidden = false;
+        return;
+      }
+      matches.forEach((project, index) => {
+        const label = (project.code ? project.code + "  " : "") + (project.name || "");
+        const option = el("button", {
+          type: "button",
+          class: "lookup-option" + (index === active ? " is-active" : ""),
+          "data-index": String(index)
+        }, label);
+        option.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+          pickProject(project);
+        });
+        list.append(option);
+      });
+      list.hidden = false;
+    }
+
+    function queryProjects(text) {
+      const needle = String(text || "").trim().toLowerCase();
+      return data.projects
+        .filter((project) => !project.draft && project.use !== "중지")
+        .filter((project) => {
+          if (!needle) return true;
+          return ((project.code || "") + " " + (project.name || "")).toLowerCase().includes(needle);
+        })
+        .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ko"))
+        .slice(0, 40);
+    }
+
+    function openList(text) {
+      matches = queryProjects(text);
+      active = matches.length ? 0 : -1;
+      paintList();
+    }
+
+    function pickProject(project) {
+      record[field.key] = project.name || "";
+      input.value = project.name || "";
+      closeList();
+      if (typeof field.after === "function") field.after(record);
+      syncListRow(record);
+      renderStatus();
+    }
+
+    function moveActive(step) {
+      if (!matches.length) return;
+      active = (active + step + matches.length) % matches.length;
+      paintList();
+      const option = list.querySelector('.lookup-option[data-index="' + active + '"]');
+      if (option) option.scrollIntoView({ block: "nearest" });
+    }
+
+    input.addEventListener("focus", () => openList(input.value));
+    input.addEventListener("input", () => {
+      record[field.key] = String(input.value || "").trim();
+      openList(input.value);
+      syncListRow(record);
+      renderStatus();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (list.hidden) openList(input.value);
+        else moveActive(1);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (!list.hidden) moveActive(-1);
+      } else if (event.key === "Enter" && !list.hidden && active >= 0 && matches[active]) {
+        event.preventDefault();
+        pickProject(matches[active]);
+      } else if (event.key === "Escape") {
+        closeList();
+      }
+    });
+    input.addEventListener("blur", () => {
+      setTimeout(() => {
+        closeList();
+        record[field.key] = String(input.value || "").trim();
+        syncListRow(record);
+        renderStatus();
+      }, 120);
+    });
+
+    root.append(input, list);
+    return root;
   }
 
   function fieldVendorLookup(record, field) {
