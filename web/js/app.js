@@ -1,7 +1,7 @@
 (function () {
   const supplier = isSupplierPortal();
   const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [], products: [], companies: [], boms: {}, locations: [], projects: [], salesOrders: [] };
-  const TITLES = { orders: "발주", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업" };
+  const TITLES = { orders: "발주", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업", smd: "SMD" };
   const ITEM_GROUPS = ["일반구매", "치공구", "양산품"];
   const ITEM_UNITS = ["EA", "M", "KG", "BOX"];
   let itemSeq = 1;
@@ -30,13 +30,20 @@
     productView: "info",
     salesView: "locations",
     ordersView: "list",
+    smdView: "quality",
     compareOnlyDiff: false,
     materialProject: "",
     materialFrom: "",
     materialTo: "",
     materialBoard: null,
     materialDirty: {},
-    materialMetaDirty: {}
+    materialMetaDirty: {},
+    smdProject: "",
+    smdFrom: "",
+    smdTo: "",
+    smdStage: 1,
+    smdBoard: null,
+    smdDirty: {}
   };
 
   const $ = (id) => document.getElementById(id);
@@ -62,6 +69,7 @@
         if (moduleName === "sales") openModule("sales", { salesView: state.module === "sales" ? state.salesView : "locations" });
         else if (moduleName === "products") openModule("products", { productView: state.module === "products" ? state.productView : "info" });
         else if (moduleName === "orders") openModule("orders", { ordersView: state.module === "orders" ? state.ordersView : "list" });
+        else if (moduleName === "smd") openModule("smd", { smdView: state.module === "smd" ? state.smdView : "quality" });
         else openModule(moduleName);
         return;
       }
@@ -75,6 +83,10 @@
       }
       if (button.dataset.ordersView) {
         openModule("orders", { ordersView: button.dataset.ordersView });
+        return;
+      }
+      if (button.dataset.smdView) {
+        openModule("smd", { smdView: button.dataset.smdView });
         return;
       }
       openModule(moduleName);
@@ -133,6 +145,14 @@
     return state.module === "orders" && state.ordersView === "materials";
   }
 
+  function normalizeSmdView(view) {
+    return view === "quality" ? "quality" : "quality";
+  }
+
+  function isSmdQualityView() {
+    return state.module === "smd" && state.smdView === "quality";
+  }
+
   function setTreeOpen(treeKey, open) {
     const tree = document.querySelector('.nav-tree[data-tree="' + treeKey + '"]');
     if (!tree) return;
@@ -152,6 +172,8 @@
         active = state.module === "products" && state.productView === button.dataset.productView;
       } else if (button.dataset.ordersView) {
         active = state.module === "orders" && state.ordersView === button.dataset.ordersView;
+      } else if (button.dataset.smdView) {
+        active = state.module === "smd" && state.smdView === button.dataset.smdView;
       } else if (button.classList.contains("nav-parent")) {
         active = button.dataset.module === state.module;
       } else {
@@ -162,6 +184,7 @@
     setTreeOpen("sales", state.module === "sales");
     setTreeOpen("products", state.module === "products");
     setTreeOpen("orders", state.module === "orders");
+    setTreeOpen("smd", state.module === "smd");
   }
 
   function openModule(name, options) {
@@ -196,15 +219,17 @@
     }
     if (name !== "orders") state.ordersView = "list";
     else if (options.ordersView) state.ordersView = normalizeOrdersView(options.ordersView);
+    if (name !== "smd") state.smdView = "quality";
+    else if (options.smdView) state.smdView = normalizeSmdView(options.smdView);
     state.sortKey = name === "orders" && state.ordersView !== "materials" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : name === "sales" && state.salesView === "orders" ? "doc_no" : "code";
-    state.sortDir = name === "prices" || name === "items" || name === "products" || name === "vendors" || name === "accounts" || name === "sales" ? "asc" : "desc";
+    state.sortDir = name === "prices" || name === "items" || name === "products" || name === "vendors" || name === "accounts" || name === "sales" || name === "smd" ? "asc" : "desc";
     if (!supplier && name === "prices" && pendingPriceRequests() > 0) {
       state.filters = { status: isBuyerApprover() ? "검토완료" : "승인대기" };
     } else {
       state.filters = {};
     }
     syncNavTree();
-    $("crumb").textContent = isMaterialsView() ? "소재관리" : TITLES[name];
+    $("crumb").textContent = isMaterialsView() ? "소재관리" : isSmdQualityView() ? "양품관리" : TITLES[name];
     renderCriteria();
     state.selectedId = firstId(filtered());
     if (name === "products" && state.productView === "bom") {
@@ -224,6 +249,15 @@
         if (names.length) state.materialProject = names[0];
       }
       loadMaterialBoard(false);
+    }
+    if (isSmdQualityView()) {
+      ensureSmdRange();
+      if (!state.smdProject) {
+        const names = materialProjectNames();
+        if (names.length) state.smdProject = names[0];
+      }
+      if (String(state.smdProject || "").toUpperCase() !== "BEV3") state.smdStage = 1;
+      loadSmdBoard(false);
     }
   }
 
@@ -254,6 +288,38 @@
 
   function commands() {
     if (supplier) return supplierCommands();
+    if (state.module === "smd") {
+      if (isSmdQualityView()) {
+        const dirty = Object.keys(state.smdDirty).length;
+        return [
+          { label: "조회", kind: "primary", run: () => loadSmdBoard(true) },
+          {
+            label: dirty ? "저장(" + dirty + ")" : "저장",
+            kind: dirty ? "primary" : "",
+            enable: () => dirty > 0,
+            run: saveSmdBoard
+          },
+          "|",
+          {
+            label: "이번주",
+            run: () => {
+              applySmdWeekRange(0);
+              loadSmdBoard(true);
+            }
+          },
+          {
+            label: "다음2주",
+            run: () => {
+              applySmdWeekRange(0, 13);
+              loadSmdBoard(true);
+            }
+          },
+          "|",
+          { label: "인쇄", enable: () => !!state.smdBoard, run: printCurrent }
+        ];
+      }
+      return [{ label: "조회", kind: "primary", run: () => toast("SMD") }];
+    }
     if (state.module === "orders") {
       if (isMaterialsView()) {
         const dirty = Object.keys(state.materialDirty).length + Object.keys(state.materialMetaDirty).length;
@@ -797,6 +863,8 @@
     if (salesNav) salesNav.hidden = false;
     const productsNav = $("nav-products");
     if (productsNav) productsNav.hidden = false;
+    const smdNav = $("nav-smd");
+    if (smdNav) smdNav.hidden = false;
     const help = $("login-help");
     if (help) {
       help.replaceChildren(
@@ -805,7 +873,8 @@
         el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다."),
         el("p", {}, "4. 제품은 회사((주)지에스테크·지엠에스이모빌리티(주))별 생산품이며 BOM 기준으로 씁니다."),
         el("p", {}, "5. 영업 탭에서 입고처·프로젝트·수주(EDI PDF)를 관리합니다. 수주는 PDF 불러오기로 스케줄 테이블을 등록합니다."),
-        el("p", {}, "6. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
+        el("p", {}, "6. SMD 양품관리는 프로젝트별 1차기입, BEV3만 2차기입을 지원합니다."),
+        el("p", {}, "7. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
       );
     }
   }
@@ -834,6 +903,8 @@
     if (productsNav) productsNav.hidden = true;
     const materialsNav = document.querySelector('[data-orders-view="materials"]');
     if (materialsNav) materialsNav.hidden = true;
+    const smdNav = $("nav-smd");
+    if (smdNav) smdNav.hidden = true;
     const loginTitle = document.querySelector("#login h1");
     if (loginTitle) loginTitle.textContent = "(주)지에스테크 협력사 포털";
     const userLabel = document.querySelector("#login-user-label span");
@@ -854,7 +925,34 @@
   function renderCriteria() {
     const box = $("criteria");
     box.replaceChildren();
-    if (state.module === "orders") {
+    if (state.module === "smd") {
+      ensureSmdRange();
+      const projectNames = materialProjectNames();
+      if (!state.smdProject && projectNames.length) state.smdProject = projectNames[0];
+      const projectSelect = select("smdProject", projectNames.length ? projectNames : [""], state.smdProject || "");
+      projectSelect.addEventListener("change", () => {
+        state.smdProject = projectSelect.value || "";
+        state.filters.smdProject = state.smdProject;
+        if (String(state.smdProject || "").toUpperCase() !== "BEV3") state.smdStage = 1;
+        loadSmdBoard(true);
+      });
+      const fromInput = el("input", { type: "date", "data-filter": "smdFrom", value: state.smdFrom || "" });
+      const toInput = el("input", { type: "date", "data-filter": "smdTo", value: state.smdTo || "" });
+      fromInput.addEventListener("change", () => {
+        state.smdFrom = fromInput.value || "";
+        state.filters.smdFrom = state.smdFrom;
+      });
+      toInput.addEventListener("change", () => {
+        state.smdTo = toInput.value || "";
+        state.filters.smdTo = state.smdTo;
+      });
+      box.append(
+        field("프로젝트", projectSelect),
+        field("시작", fromInput),
+        field("종료", toInput),
+        field("검색", searchInput("q", "제품코드, 제품명, ST"))
+      );
+    } else if (state.module === "orders") {
       if (isMaterialsView()) {
         ensureMaterialRange();
         const projectNames = materialProjectNames();
@@ -988,7 +1086,7 @@
       paintTab();
       return;
     }
-    if (isMaterialsView() || (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare"))) {
+    if (isSmdQualityView() || isMaterialsView() || (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare"))) {
       const list = pane("list-pane week-board-pane", listCaption(), "list-cap");
       list.style.flexBasis = "100%";
       root.append(list);
@@ -1010,6 +1108,50 @@
   function paintList() {
     const host = $("composite").querySelector(".list-pane .grid-scroll, .audit-pane .grid-scroll");
     if (!host) return;
+    if (isSmdQualityView()) {
+      const board = state.smdBoard;
+      const wrap = el("div");
+      if (board && board.has_stage2) {
+        const tabs = el("div", { class: "smd-stage-tabs" });
+        const tab1 = el("button", { type: "button", class: state.smdStage === 1 ? "is-active" : "" }, "1차기입");
+        const tab2 = el("button", { type: "button", class: state.smdStage === 2 ? "is-active" : "" }, "2차기입");
+        tab1.addEventListener("click", () => {
+          if (state.smdStage === 1) return;
+          state.smdStage = 1;
+          loadSmdBoard(true);
+        });
+        tab2.addEventListener("click", () => {
+          if (state.smdStage === 2) return;
+          state.smdStage = 2;
+          loadSmdBoard(true);
+        });
+        tabs.append(tab1, tab2);
+        wrap.append(tabs);
+      }
+      if (!board) {
+        wrap.append(el("div", { class: "material-empty" }, "프로젝트를 선택하고 조회하세요. 설변 계보의 최신 제품만 표시됩니다."));
+      } else if (Number(board.stage) === 2) {
+        wrap.append(buildSmdStage2Table(board));
+      } else {
+        wrap.append(buildSmdStage1Table(board, filteredSmdProducts(board)));
+      }
+      host.replaceChildren(wrap);
+      const meta = document.querySelector(".list-pane .cap-meta, .audit-pane .cap-meta");
+      if (meta) {
+        const dirty = Object.keys(state.smdDirty).length;
+        if (!board) meta.textContent = "양품관리";
+        else if (Number(board.stage) === 2) {
+          meta.textContent = (board.project || "") + " · 2차기입 · 그룹 " + ((board.groups || []).length) + " · 일수 " + (board.days || []).length + (dirty ? " · 미저장 " + dirty : "");
+        } else {
+          const products = filteredSmdProducts(board);
+          meta.textContent = (board.project || "") + " · 1차기입 · 제품 " + products.length + " · 일수 " + (board.days || []).length + (dirty ? " · 미저장 " + dirty : "");
+        }
+      }
+      host.onclick = null;
+      host.onkeydown = null;
+      paintTab();
+      return;
+    }
     if (isMaterialsView()) {
       const board = state.materialBoard;
       if (!board) {
@@ -1773,7 +1915,7 @@
   }
 
   function isDraftLocationSelected() {
-    if (isMaterialsView()) return false;
+    if (isMaterialsView() || isSmdQualityView()) return false;
     if (state.module !== "sales" || state.salesView === "weeks" || state.salesView === "compare") return false;
     return !!(
       state.salesView === "orders" ? selectedSalesOrder()?.draft
@@ -3209,6 +3351,15 @@
 
   function filtered() {
     const filters = state.filters;
+    if (state.module === "smd") {
+      if (!isSmdQualityView()) return [];
+      const board = state.smdBoard;
+      if (!board) return [];
+      if (Number(board.stage) === 2) {
+        return (board.groups || []).map((group) => Object.assign({ id: group.group, code: group.group, name: group.group }, group));
+      }
+      return filteredSmdProducts(board);
+    }
     if (state.module === "orders") {
       if (isMaterialsView()) {
         const board = state.materialBoard;
@@ -5652,6 +5803,256 @@
     return table;
   }
 
+  function ensureSmdRange() {
+    if (state.smdFrom && state.smdTo) return;
+    applySmdWeekRange(0, 13);
+  }
+
+  function applySmdWeekRange(weekOffset, spanDays) {
+    const start = mondayOf(today);
+    start.setDate(start.getDate() + (Number(weekOffset) || 0) * 7);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    end.setDate(end.getDate() + (spanDays == null ? 6 : Number(spanDays)));
+    state.smdFrom = formatIsoDate(start);
+    state.smdTo = formatIsoDate(end);
+  }
+
+  function smdDirtyKey(productCode, rowKey, day) {
+    return [state.smdProject || "", String(state.smdStage || 1), productCode || "", rowKey || "", day || ""].join("|");
+  }
+
+  function filteredSmdProducts(board) {
+    const q = String((state.filters && state.filters.q) || "").trim().toLowerCase();
+    return (board.products || []).filter((row) => {
+      if (!q) return true;
+      const lineage = Array.isArray(row.lineage) ? row.lineage.join(" ") : "";
+      return [row.code, row.name, lineage].join(" ").toLowerCase().includes(q);
+    });
+  }
+
+  function smdCellQty(values, productCode, rowKey, day) {
+    const dirtyKey = smdDirtyKey(productCode, rowKey, day);
+    if (Object.prototype.hasOwnProperty.call(state.smdDirty, dirtyKey)) return state.smdDirty[dirtyKey];
+    const map = (values && values[rowKey]) || {};
+    return map[day] == null || map[day] === "" ? "" : map[day];
+  }
+
+  function smdRowTotal(values, productCode, rowKey, days) {
+    let sum = 0;
+    days.forEach((day) => {
+      const n = Number(smdCellQty(values, productCode, rowKey, day));
+      if (!Number.isNaN(n)) sum += n;
+    });
+    return sum;
+  }
+
+  function recalcSmdDefectTotal(product, days) {
+    if (!product.values) product.values = {};
+    const total = {};
+    const defectKeys = (state.smdBoard && state.smdBoard.rows || [])
+      .filter((row) => String(row.key || "").indexOf("defect_") === 0 && row.key !== "defect_total")
+      .map((row) => row.key);
+    days.forEach((day) => {
+      let sum = 0;
+      defectKeys.forEach((key) => {
+        sum += Number(smdCellQty(product.values, product.code, key, day) || 0);
+      });
+      total[day] = sum;
+    });
+    product.values.defect_total = total;
+  }
+
+  function loadSmdBoard(announce) {
+    ensureSmdRange();
+    const project = state.smdProject || materialProjectNames()[0] || "";
+    state.smdProject = project;
+    if (!project) {
+      state.smdBoard = null;
+      state.smdDirty = {};
+      paintList();
+      renderCommand();
+      renderStatus();
+      if (announce) toast("제품정보에 프로젝트가 있는 제품이 없습니다.");
+      return;
+    }
+    if (String(project).toUpperCase() !== "BEV3") state.smdStage = 1;
+    const params = new URLSearchParams({
+      project: project,
+      stage: String(state.smdStage || 1),
+      from: state.smdFrom,
+      to: state.smdTo
+    });
+    fetch(apiBase() + "/smd/board?" + params.toString(), { headers: authHeaders(false) })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "양품 보드를 불러오지 못했습니다.");
+        state.smdBoard = body;
+        state.smdStage = Number(body.stage) || 1;
+        state.smdDirty = {};
+        paintList();
+        renderCommand();
+        renderStatus();
+        if (announce) {
+          if (Number(body.stage) === 2) toast((body.project || project) + " · 2차기입");
+          else toast((body.project || project) + " · 1차기입 · 제품 " + ((body.products || []).length) + "건");
+        }
+      })
+      .catch((error) => {
+        state.smdBoard = null;
+        paintList();
+        renderCommand();
+        toast(error.message || "양품 보드를 불러오지 못했습니다.");
+      });
+  }
+
+  function saveSmdBoard() {
+    const board = state.smdBoard;
+    if (!board) return;
+    const cells = Object.keys(state.smdDirty).map((key) => {
+      const parts = key.split("|");
+      return {
+        project: parts[0],
+        stage: Number(parts[1] || 1),
+        product_code: parts[2],
+        row_key: parts[3],
+        day: parts[4],
+        qty: Number(state.smdDirty[key] || 0)
+      };
+    });
+    if (!cells.length) {
+      toast("변경된 내용이 없습니다.");
+      return;
+    }
+    fetch(apiBase() + "/smd/cells", {
+      method: "PUT",
+      headers: authHeaders(true),
+      body: JSON.stringify({ cells: cells })
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "양품 저장에 실패했습니다.");
+        toast("양품 수량을 저장했습니다.");
+        loadSmdBoard(false);
+      })
+      .catch((error) => toast(error.message || "양품 저장에 실패했습니다."));
+  }
+
+  function buildSmdStage1Table(board, products) {
+    const days = board.days || [];
+    const rows = board.rows || [];
+    if (!products.length) {
+      return el("div", { class: "material-empty" }, "표시할 최신 설변/제품이 없습니다.");
+    }
+    const table = el("table", { class: "grid smd-board" });
+    const thead = el("thead");
+    const head = el("tr");
+    head.append(el("th", { class: "smd-sticky" }, "제품"), el("th", { class: "smd-sticky-2" }, "항목"), el("th", {}, "합계"));
+    days.forEach((day) => head.append(el("th", {}, String(day).slice(5).replace("-", "/"))));
+    thead.append(head);
+    table.append(thead);
+    const tbody = el("tbody");
+    products.forEach((product) => {
+      recalcSmdDefectTotal(product, days);
+      const lineage = Array.isArray(product.lineage) && product.lineage.length > 1 ? product.lineage.join(" → ") : "";
+      rows.forEach((rowDef, rowIndex) => {
+        const tr = el("tr", { class: rowDef.input ? "" : "smd-calc" });
+        if (rowIndex === 0) {
+          const productCell = el("td", { class: "smd-sticky smd-product", rowspan: String(rows.length) });
+          productCell.append(
+            el("div", {}, product.code || ""),
+            el("div", {}, product.name || ""),
+            lineage ? el("div", { style: "font-weight:500;color:#5a6f82;font-size:11px;" }, lineage) : null
+          );
+          tr.append(productCell);
+        }
+        tr.append(el("td", { class: "smd-sticky-2" }, rowDef.label || rowDef.key));
+        const total = smdRowTotal(product.values, product.code, rowDef.key, days);
+        tr.append(el("td", { class: "smd-total" }, total ? String(total) : ""));
+        days.forEach((day) => {
+          const td = el("td", { class: "smd-day" });
+          const qty = smdCellQty(product.values, product.code, rowDef.key, day);
+          if (rowDef.input) {
+            const input = el("input", { type: "number", step: "1", value: qty === "" || qty == null ? "" : String(qty) });
+            const dirtyKey = smdDirtyKey(product.code, rowDef.key, day);
+            if (Object.prototype.hasOwnProperty.call(state.smdDirty, dirtyKey)) input.classList.add("is-dirty");
+            input.addEventListener("input", () => {
+              const next = input.value === "" ? 0 : Number(input.value || 0);
+              state.smdDirty[dirtyKey] = Number.isNaN(next) ? 0 : next;
+              input.classList.add("is-dirty");
+              if (String(rowDef.key || "").indexOf("defect_") === 0) recalcSmdDefectTotal(product, days);
+              renderCommand();
+              renderStatus();
+            });
+            td.append(input);
+          } else {
+            td.textContent = qty === "" || qty == null ? "" : String(qty);
+          }
+          tr.append(td);
+        });
+        tbody.append(tr);
+      });
+    });
+    table.append(tbody);
+    return table;
+  }
+
+  function buildSmdStage2Table(board) {
+    const days = board.days || [];
+    const groups = board.groups || [];
+    const q = String((state.filters && state.filters.q) || "").trim().toLowerCase();
+    const visible = groups.filter((group) => {
+      if (!q) return true;
+      const hay = [group.group].concat((group.products || []).map((row) => row.code + " " + row.name)).join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+    if (!visible.length) return el("div", { class: "material-empty" }, "표시할 2차기입 그룹이 없습니다.");
+    const table = el("table", { class: "grid smd-board" });
+    const thead = el("thead");
+    const head = el("tr");
+    head.append(el("th", { class: "smd-sticky" }, "품명"), el("th", { class: "smd-sticky-2" }, "조립 ST"), el("th", {}, "합계"));
+    days.forEach((day) => head.append(el("th", {}, String(day).slice(5).replace("-", "/"))));
+    thead.append(head);
+    table.append(thead);
+    const tbody = el("tbody");
+    visible.forEach((group) => {
+      const rows = group.rows || [];
+      const linked = (group.products || []).map((row) => row.code).join(", ");
+      rows.forEach((rowDef, rowIndex) => {
+        const tr = el("tr");
+        if (rowIndex === 0) {
+          const cell = el("td", { class: "smd-sticky smd-product", rowspan: String(rows.length) });
+          cell.append(
+            el("div", {}, group.group || ""),
+            linked ? el("div", { style: "font-weight:500;color:#5a6f82;font-size:11px;" }, linked) : null
+          );
+          tr.append(cell);
+        }
+        tr.append(el("td", { class: "smd-sticky-2" }, rowDef.label || rowDef.key));
+        const total = smdRowTotal(group.values, group.group, rowDef.key, days);
+        tr.append(el("td", { class: "smd-total" }, total ? String(total) : ""));
+        days.forEach((day) => {
+          const td = el("td", { class: "smd-day" });
+          const qty = smdCellQty(group.values, group.group, rowDef.key, day);
+          const input = el("input", { type: "number", step: "1", value: qty === "" || qty == null ? "" : String(qty) });
+          const dirtyKey = smdDirtyKey(group.group, rowDef.key, day);
+          if (Object.prototype.hasOwnProperty.call(state.smdDirty, dirtyKey)) input.classList.add("is-dirty");
+          input.addEventListener("input", () => {
+            const next = input.value === "" ? 0 : Number(input.value || 0);
+            state.smdDirty[dirtyKey] = Number.isNaN(next) ? 0 : next;
+            input.classList.add("is-dirty");
+            renderCommand();
+            renderStatus();
+          });
+          td.append(input);
+          tr.append(td);
+        });
+        tbody.append(tr);
+      });
+    });
+    table.append(tbody);
+    return table;
+  }
+
   function listCaption() {
     if (state.module === "sales") {
       if (state.salesView === "orders") return "EDI 목록";
@@ -5662,7 +6063,8 @@
       return "입고처";
     }
     if (isMaterialsView()) return "프로젝트별 소재 입출고";
-    return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정" }[state.module];
+    if (isSmdQualityView()) return "SMD 양품관리";
+    return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정", smd: "SMD" }[state.module];
   }
   function detailCaption() {
     if (state.module === "sales") {
@@ -5674,7 +6076,8 @@
       return "입고처 정보";
     }
     if (isMaterialsView()) return "소재관리";
-    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보" }[state.module];
+    if (isSmdQualityView()) return "양품관리";
+    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보", smd: "SMD" }[state.module];
   }
   function lineCaption() {
     if (state.module === "products" && state.productView === "bom") return "BOM 자재";

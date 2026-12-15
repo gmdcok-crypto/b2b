@@ -903,3 +903,112 @@ html.boot .app { visibility: hidden; }
   color: var(--muted);
   font-size: 13px;
 }
+
+.grid.smd-board {
+  table-layout: fixed;
+  width: auto;
+  max-width: none;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.grid.smd-board th,
+.grid.smd-board td {
+  white-space: nowrap;
+  box-sizing: border-box;
+  border: 1px solid #d5dee7;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.grid.smd-board thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #1f4e79;
+  color: #fff;
+  font-weight: 600;
+}
+.grid.smd-board th.smd-sticky,
+.grid.smd-board td.smd-sticky {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #f3f7fa;
+  min-width: 140px;
+  max-width: 180px;
+}
+.grid.smd-board th.smd-sticky-2,
+.grid.smd-board td.smd-sticky-2 {
+  position: sticky;
+  left: 140px;
+  z-index: 2;
+  background: #eef3f7;
+  min-width: 120px;
+  max-width: 160px;
+}
+.grid.smd-board thead th.smd-sticky,
+.grid.smd-board thead th.smd-sticky-2 {
+  z-index: 4;
+  background: #183d61;
+}
+.grid.smd-board td.smd-product {
+  background: #e8eef4;
+  font-weight: 700;
+  color: #12324d;
+  vertical-align: middle;
+}
+.grid.smd-board tr.smd-calc td {
+  background: #f7fafc;
+  color: #3a5164;
+  font-weight: 700;
+}
+.grid.smd-board td.smd-day {
+  min-width: 72px;
+  max-width: 72px;
+  text-align: right;
+  padding: 2px;
+}
+.grid.smd-board td.smd-day input {
+  width: 100%;
+  height: 26px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: right;
+  font: inherit;
+  font-size: 12px;
+  padding: 0 4px;
+}
+.grid.smd-board td.smd-day input:focus {
+  border-color: var(--navy);
+  background: #fff;
+  outline: none;
+}
+.grid.smd-board td.smd-day input.is-dirty {
+  background: #fff8e6;
+  border-color: #e0b44f;
+}
+.grid.smd-board td.smd-total {
+  min-width: 80px;
+  font-weight: 700;
+  text-align: right;
+  background: #f3f7fa;
+}
+.smd-stage-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.smd-stage-tabs button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.smd-stage-tabs button.is-active {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: #fff;
+  font-weight: 700;
+}

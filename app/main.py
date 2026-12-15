@@ -13,6 +13,7 @@ from app.routers.health import router as health_router
 from app.routers.materials import router as materials_router
 from app.routers.products import router as products_router
 from app.routers.sales import router as sales_router
+from app.routers.smd import router as smd_router
 from app.routers.suppliers import router as suppliers_router
 from app.routers.trade import router as trade_router
 
@@ -36,6 +37,7 @@ app.include_router(trade_router)
 app.include_router(products_router)
 app.include_router(sales_router)
 app.include_router(materials_router)
+app.include_router(smd_router)
 app.mount(
     "/",
     StaticFiles(directory=Path(__file__).resolve().parents[1] / "web", html=True),
