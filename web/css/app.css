@@ -825,6 +825,9 @@ html.boot .app { visibility: hidden; }
   color: #fff;
   font-weight: 600;
 }
+.grid.material-board thead th.day-off {
+  color: #ff8a80;
+}
 .grid.material-board th.material-sticky,
 .grid.material-board td.material-sticky {
   position: sticky;
@@ -1037,6 +1040,9 @@ html.boot .app { visibility: hidden; }
   background: #1f4e79;
   color: #fff;
   font-weight: 600;
+}
+.grid.smd-board thead th.day-off {
+  color: #ff8a80;
 }
 .grid.smd-board th.smd-sticky,
 .grid.smd-board td.smd-sticky {

@@ -5845,6 +5845,61 @@
     return y + "-" + m + "-" + d;
   }
 
+  // 한국 공휴일(설·추석·대체·선거·임시 포함). 토·일은 isKoreaRedDay에서 별도 처리.
+  const KR_HOLIDAYS = new Set([
+    "2024-01-01", "2024-02-09", "2024-02-10", "2024-02-11", "2024-02-12",
+    "2024-03-01", "2024-05-01", "2024-05-05", "2024-05-06", "2024-05-15",
+    "2024-06-06", "2024-08-15", "2024-09-16", "2024-09-17", "2024-09-18",
+    "2024-10-03", "2024-10-09", "2024-12-25",
+    "2025-01-01", "2025-01-27", "2025-01-28", "2025-01-29", "2025-01-30",
+    "2025-03-01", "2025-03-03", "2025-05-01", "2025-05-05", "2025-05-06",
+    "2025-06-03", "2025-06-06", "2025-08-15", "2025-10-03", "2025-10-05",
+    "2025-10-06", "2025-10-07", "2025-10-08", "2025-10-09", "2025-12-25",
+    "2026-01-01", "2026-02-16", "2026-02-17", "2026-02-18", "2026-03-01",
+    "2026-03-02", "2026-05-01", "2026-05-05", "2026-05-24", "2026-05-25",
+    "2026-06-03", "2026-06-06", "2026-07-17", "2026-08-15", "2026-08-17",
+    "2026-09-24", "2026-09-25", "2026-09-26", "2026-10-03", "2026-10-05",
+    "2026-10-09", "2026-12-25",
+    "2027-01-01", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
+    "2027-03-01", "2027-05-01", "2027-05-03", "2027-05-05", "2027-05-13",
+    "2027-06-06", "2027-07-17", "2027-07-19", "2027-08-15", "2027-08-16",
+    "2027-09-14", "2027-09-15", "2027-09-16", "2027-10-03", "2027-10-04",
+    "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-27",
+    "2028-01-01", "2028-01-26", "2028-01-27", "2028-01-28", "2028-03-01",
+    "2028-04-12", "2028-05-01", "2028-05-02", "2028-05-05", "2028-06-06",
+    "2028-07-17", "2028-08-15", "2028-10-02", "2028-10-03", "2028-10-04",
+    "2028-10-05", "2028-10-09", "2028-12-25",
+    "2029-01-01", "2029-02-12", "2029-02-13", "2029-02-14", "2029-03-01",
+    "2029-05-01", "2029-05-05", "2029-05-07", "2029-05-20", "2029-05-21",
+    "2029-06-06", "2029-07-17", "2029-08-15", "2029-09-21", "2029-09-22",
+    "2029-09-23", "2029-09-24", "2029-10-03", "2029-10-09", "2029-12-25",
+    "2030-01-01", "2030-02-02", "2030-02-03", "2030-02-04", "2030-02-05",
+    "2030-03-01", "2030-03-27", "2030-05-01", "2030-05-05", "2030-05-06",
+    "2030-05-09", "2030-06-06", "2030-06-12", "2030-07-17", "2030-08-15",
+    "2030-09-11", "2030-09-12", "2030-09-13", "2030-10-03", "2030-10-09",
+    "2030-12-25"
+  ]);
+
+  function parseBoardDay(day) {
+    const text = String(day || "").slice(0, 10);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    if (!m) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  }
+
+  function isKoreaRedDay(day) {
+    const d = parseBoardDay(day);
+    if (!d || Number.isNaN(d.getTime())) return false;
+    const wd = d.getDay();
+    if (wd === 0 || wd === 6) return true;
+    return KR_HOLIDAYS.has(formatIsoDate(d));
+  }
+
+  function boardDayHeader(day) {
+    const label = String(day).slice(5).replace("-", "/");
+    return el("th", { class: isKoreaRedDay(day) ? "day-off" : null }, label);
+  }
+
   function ensureClosingMonth() {
     if (state.closingMonth) return;
     const now = new Date();
@@ -6500,9 +6555,7 @@
       el("th", { class: "material-sticky-2" }, "항목"),
       el("th", {}, "합계")
     );
-    days.forEach((day) => {
-      head.append(el("th", {}, String(day).slice(5).replace("-", "/")));
-    });
+    days.forEach((day) => head.append(boardDayHeader(day)));
     thead.append(head);
     table.append(thead);
     const tbody = el("tbody");
@@ -6625,10 +6678,7 @@
       el("th", { class: "material-sticky-2" }, "항목"),
       el("th", {}, "합계")
     );
-    days.forEach((day) => {
-      const label = String(day).slice(5).replace("-", "/");
-      head.append(el("th", {}, label));
-    });
+    days.forEach((day) => head.append(boardDayHeader(day)));
     thead.append(head);
     table.append(thead);
     const tbody = el("tbody");
@@ -6841,7 +6891,7 @@
     const thead = el("thead");
     const head = el("tr");
     head.append(el("th", { class: "smd-sticky" }, "제품"), el("th", { class: "smd-sticky-2" }, "항목"), el("th", {}, "합계"));
-    days.forEach((day) => head.append(el("th", {}, String(day).slice(5).replace("-", "/"))));
+    days.forEach((day) => head.append(boardDayHeader(day)));
     thead.append(head);
     table.append(thead);
     const tbody = el("tbody");
@@ -6904,7 +6954,7 @@
     const thead = el("thead");
     const head = el("tr");
     head.append(el("th", { class: "smd-sticky" }, "품명"), el("th", { class: "smd-sticky-2" }, "조립 ST"), el("th", {}, "합계"));
-    days.forEach((day) => head.append(el("th", {}, String(day).slice(5).replace("-", "/"))));
+    days.forEach((day) => head.append(boardDayHeader(day)));
     thead.append(head);
     table.append(thead);
     const tbody = el("tbody");
