@@ -22,6 +22,7 @@
     message: "",
     supplierCode: "",
     buyerRole: "",
+    buyerGroup: "",
     buyerName: "",
     buyerUsername: "",
     api: "API 확인 중",
@@ -945,7 +946,7 @@
       help.replaceChildren(
         el("p", {}, "1. 관리자·담당·승인자 아이디로 로그인합니다. 계정은 DB에서 관리합니다."),
         el("p", {}, "2. 단가 변경요청은 협력사가 하고, 담당은 검토, 승인자는 결제 공문 첨부 후 최종승인·반려합니다."),
-        el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다."),
+        el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다. 계정은 영업·회계·생산·SMD·구매 그룹으로 구분합니다."),
         el("p", {}, "4. 제품은 회사((주)지에스테크·지엠에스이모빌리티(주))별 생산품이며 BOM 기준으로 씁니다."),
         el("p", {}, "5. 영업 탭에서 입고처·프로젝트·수주(EDI PDF)를 관리합니다. 수주는 PDF 불러오기로 스케줄 테이블을 등록합니다."),
         el("p", {}, "6. SMD 양품관리: 일반 프로젝트는 SMD 단일 표, BEV3만 1차·2차기입입니다. 저장 시 PSI 소요에 반영됩니다."),
@@ -1132,6 +1133,7 @@
       );
     } else if (state.module === "accounts") {
       box.append(
+        field("그룹", select("group", ["전체", ...accountGroupNames()], "전체")),
         field("역할", select("role", ["전체", "관리자", "담당", "승인자"], "전체")),
         field("사용", select("use", ["전체", "사용", "중지"], "전체")),
         field("검색", searchInput("q", "아이디, 이름"))
@@ -1735,6 +1737,7 @@
       return [
         { key: "username", label: "아이디", width: "140px" },
         { key: "name", label: "이름" },
+        { key: "group", label: "그룹", width: "72px", render: (row) => stateNode(row.group || "구매") },
         { key: "role", label: "역할", width: "88px", render: (row) => stateNode(row.role) },
         { key: "use", label: "사용", width: "64px", render: (row) => stateNode(row.use) }
       ];
@@ -1930,9 +1933,10 @@
         [
           { label: "아이디", key: "username", edit: true },
           { label: "사용", key: "use", edit: !record.draft, options: ["사용", "중지"] },
-          { label: "역할", key: "role", edit: true, options: ["관리자", "담당", "승인자"] },
-          { label: "이름", key: "name", edit: true }
-        ]
+          { label: "그룹", key: "group", edit: true, options: accountGroupNames() },
+          { label: "역할", key: "role", edit: true, options: ["관리자", "담당", "승인자"] }
+        ],
+        [{ label: "이름", key: "name", edit: true, span: true }]
       ];
       rows.push([{ label: "비밀번호", key: "password", edit: true, span: true }]);
       return rows;
@@ -2361,11 +2365,16 @@
     );
   }
 
+  function accountGroupNames() {
+    return ["영업", "회계", "생산", "SMD", "구매"];
+  }
+
   function newAccount() {
     const account = {
       tempId: "new-account-" + Date.now(),
       username: "",
       name: "",
+      group: "구매",
       role: "담당",
       roleKey: "buyer",
       use: "사용",
@@ -2407,6 +2416,11 @@
       toast("역할은 관리자, 담당 또는 승인자입니다.");
       return;
     }
+    const group = String(account.group || "").trim() || "구매";
+    if (accountGroupNames().indexOf(group) < 0) {
+      toast("그룹은 영업, 회계, 생산, SMD, 구매 중 하나여야 합니다.");
+      return;
+    }
     const password = String(account.password || "");
     if (account.draft && password.length < 8) {
       toast("비밀번호는 8자 이상으로 입력하세요.");
@@ -2420,6 +2434,7 @@
     const payload = {
       username: username,
       name: name,
+      group: group,
       role: account.role,
       use: account.use || "사용",
       password: password
@@ -2443,6 +2458,7 @@
         if (body.audit) data.audit.unshift(body.audit);
         if (account.username === state.buyerUsername) {
           state.buyerName = saved.name || state.buyerName;
+          state.buyerGroup = saved.group || state.buyerGroup || "구매";
           state.buyerRole = saved.roleKey || (saved.role === "관리자" ? "admin" : saved.role === "승인자" ? "approver" : "buyer");
           const nameNode = $("session-name");
           if (nameNode) nameNode.textContent = state.buyerName;
@@ -3599,6 +3615,7 @@
     }
     if (state.module === "accounts") {
       return data.accounts.filter((account) => {
+        if (filters.group && filters.group !== "전체" && (account.group || "구매") !== filters.group) return false;
         if (filters.role && filters.role !== "전체" && account.role !== filters.role) return false;
         if (filters.use && filters.use !== "전체" && account.use !== filters.use) return false;
         if (filters.q && !(account.username + account.name).toLowerCase().includes(filters.q.toLowerCase())) return false;
@@ -3830,7 +3847,9 @@
       else left += "  ·  " + (record.code || "신규") + "  ·  " + ((state.salesView === "projects" ? record.name : record.address) || "");
     }
     else if (record && state.module === "vendors") left += "  ·  " + (record.code || "신규") + "  ·  " + (record.name || "");
-    else if (record && state.module === "accounts") left += "  ·  " + (record.username || "신규") + "  ·  " + (record.role || "");
+    else if (record && state.module === "accounts") {
+      left += "  ·  " + (record.username || "신규") + "  ·  " + (record.group || "구매") + "  ·  " + (record.role || "");
+    }
     const message = pending > 0
       ? pendingPriceLabel() + " " + pending + "건 · 단가에서 " + (isBuyerApprover() ? "승인·반려" : "검토") + "하세요"
       : state.message;
@@ -6890,6 +6909,7 @@
         clearAccessToken();
         state.supplierCode = "";
         state.buyerRole = "";
+        state.buyerGroup = "";
         state.buyerName = "";
         state.buyerUsername = "";
         showLogin();
@@ -6923,6 +6943,7 @@
     clearAccessToken();
     state.supplierCode = "";
     state.buyerRole = "";
+    state.buyerGroup = "";
     state.buyerName = "";
     state.buyerUsername = "";
     setLogoutVisible(false);
@@ -6962,6 +6983,7 @@
       if (company) company.textContent = me.name || "";
     } else {
       state.buyerRole = me.role || "buyer";
+      state.buyerGroup = me.group || "구매";
       state.buyerName = me.name || me.username || "";
       state.buyerUsername = me.username || "";
       const role = document.querySelector(".session-key");

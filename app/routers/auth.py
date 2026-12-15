@@ -50,6 +50,7 @@ def login(body: LoginRequest, db: Session = Depends(db_session)) -> dict[str, st
         "name": account.display_name,
         "role": account.role,
         "roleLabel": role_label(account.role),
+        "group": (account.dept_group or "").strip() or "구매",
     }
 
 
@@ -125,6 +126,7 @@ def me(
         "name": account.display_name,
         "role": account.role,
         "roleLabel": role_label(account.role),
+        "group": (account.dept_group or "").strip() or "구매",
     }
 
 

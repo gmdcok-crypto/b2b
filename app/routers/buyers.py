@@ -15,6 +15,7 @@ from app.services.audit import actor_name, add_audit, audit_public
 from app.services.buyers import (
     buyer_public,
     clean_display_name,
+    clean_group,
     clean_password,
     clean_username,
     clean_use,
@@ -32,6 +33,7 @@ class BuyerBody(BaseModel):
     username: str = Field(default="", max_length=80)
     name: str = Field(default="", max_length=100)
     role: str = Field(default="담당", max_length=20)
+    group: str = Field(default="구매", max_length=20)
     use: str = Field(default="사용", max_length=10)
     password: str = Field(default="", max_length=200)
 
@@ -79,6 +81,7 @@ def create_buyer(
     username = clean_username(body.username)
     name = clean_display_name(body.name)
     role = role_key(body.role)
+    group = clean_group(body.group or "구매")
     use = clean_use(body.use or "사용")
     password = clean_password(body.password)
     ensure_role_coverage(db, next_role=role, next_use=use)
@@ -87,13 +90,21 @@ def create_buyer(
         username=username,
         display_name=name,
         role=role,
+        dept_group=group,
         password_hash="pending",
         password_set_at=now,
         use_status=use,
     )
     set_password(row, password)
     db.add(row)
-    audit = add_audit(db, user=user, action="등록", target=username, after=name, note=role_key_to_note(role))
+    audit = add_audit(
+        db,
+        user=user,
+        action="등록",
+        target=username,
+        after=name,
+        note=role_key_to_note(role) + "/" + group,
+    )
     try:
         db.commit()
     except IntegrityError as exc:
@@ -115,6 +126,7 @@ def update_buyer(
     row = get_account(db, username)
     name = clean_display_name(body.name)
     role = role_key(body.role)
+    group = clean_group(body.group or row.dept_group or "구매")
     use = clean_use(body.use or "사용")
     if me is not None and me.id == row.id and use == "중지":
         raise AppError("invalid_use", "로그인한 본인 계정은 중지할 수 없습니다.")
@@ -127,11 +139,22 @@ def update_buyer(
         if taken is not None:
             raise AppError("duplicate_username", "이미 있는 아이디입니다.", 409)
     ensure_role_coverage(db, row=row, next_role=role, next_use=use)
-    before = row.username + " " + row.display_name + "/" + row.role + "/" + row.use_status
+    before = (
+        row.username
+        + " "
+        + row.display_name
+        + "/"
+        + row.role
+        + "/"
+        + (row.dept_group or "구매")
+        + "/"
+        + row.use_status
+    )
     old_username = row.username
     row.username = next_username
     row.display_name = name
     row.role = role
+    row.dept_group = group
     row.use_status = use
     if body.password.strip():
         set_password(row, body.password)
@@ -141,7 +164,7 @@ def update_buyer(
         action="수정",
         target=next_username,
         before=before,
-        after=(next_username + " " if renamed else "") + name + "/" + role + "/" + use,
+        after=(next_username + " " if renamed else "") + name + "/" + role + "/" + group + "/" + use,
         note=("아이디 " + old_username + " → " + next_username) if renamed else "",
     )
     try:

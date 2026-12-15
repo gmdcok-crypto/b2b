@@ -11,7 +11,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.passwords import hash_password, verify_password
 from app.core.time import naive_now_kst
-from app.models.buyer import BUYER_ROLES, BuyerAccount
+from app.models.buyer import BUYER_GROUPS, BUYER_ROLES, BuyerAccount
 
 MIN_PASSWORD = 8
 USERNAME_PATTERN_MSG = "아이디는 영문·숫자·._- 만 2~80자로 입력하세요."
@@ -36,12 +36,23 @@ def role_key(label: str) -> str:
     raise AppError("invalid_role", "역할은 관리자, 담당 또는 승인자입니다.")
 
 
+def clean_group(value: str) -> str:
+    group = (value or "").strip()
+    if group not in BUYER_GROUPS:
+        raise AppError("invalid_group", "그룹은 영업, 회계, 생산, SMD, 구매 중 하나여야 합니다.")
+    return group
+
+
 def buyer_public(row: BuyerAccount) -> dict[str, str]:
+    group = (row.dept_group or "").strip() or "구매"
+    if group not in BUYER_GROUPS:
+        group = "구매"
     return {
         "username": row.username,
         "name": row.display_name,
         "role": role_label(row.role),
         "roleKey": row.role,
+        "group": group,
         "use": row.use_status,
     }
 
@@ -105,6 +116,7 @@ def _create_if_missing(db: Session, *, username: str, display_name: str, role: s
             username=username[:80],
             display_name=display_name[:100],
             role=role,
+            dept_group="구매",
             password_hash=hash_password(password),
             password_set_at=now,
             use_status="사용",
