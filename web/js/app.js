@@ -817,10 +817,26 @@
       if (!filtered().some((row) => rowId(row) === state.selectedId) && !isDraftSelected()) {
         state.selectedId = firstId(filtered());
       }
+      if (isMaterialsView() && !state.materialProject) {
+        const names = materialProjectNames();
+        if (names.length) state.materialProject = names[0];
+      }
+      if (isPsiView() && !state.psiProject) {
+        const names = materialProjectNames();
+        if (names.length) state.psiProject = names[0];
+      }
+      if (isSmdQualityView() && !state.smdProject) {
+        const names = materialProjectNames();
+        if (names.length) state.smdProject = names[0];
+      }
+      renderCriteria();
       renderWorkspace();
       renderCommand();
       renderStatus();
       renderPendingSignals();
+      if (isMaterialsView()) loadMaterialBoard(false);
+      if (isPsiView()) loadPsiBoard(false);
+      if (isSmdQualityView()) loadSmdBoard(false);
     });
   }
 
@@ -1046,7 +1062,18 @@
         ensurePsiRange();
         const projectNames = materialProjectNames();
         if (!state.psiProject && projectNames.length) state.psiProject = projectNames[0];
-        const projectSelect = select("psiProject", projectNames.length ? projectNames : [""], state.psiProject || "");
+        if (state.psiProject && projectNames.length && projectNames.indexOf(state.psiProject) < 0) {
+          state.psiProject = projectNames[0];
+        }
+        const projectSelect = select(
+          "psiProject",
+          projectNames.length ? projectNames : [""],
+          state.psiProject || (projectNames[0] || "")
+        );
+        if (!projectNames.length) {
+          projectSelect.disabled = true;
+          projectSelect.title = "제품/프로젝트 데이터 로딩 후 표시됩니다";
+        }
         projectSelect.addEventListener("change", () => {
           state.psiProject = projectSelect.value || "";
           state.filters.psiProject = state.psiProject;
