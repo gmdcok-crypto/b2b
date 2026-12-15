@@ -204,9 +204,12 @@
 
   function openModule(name, options) {
     options = options || {};
-    if (name === "accounts" && !isBuyerAdmin()) {
+    if (!supplier && !canOpenModule(name)) {
+      toast("권한이 없는 메뉴입니다.");
+      name = defaultModuleForGroup();
+    } else if (name === "accounts" && !isBuyerAdmin()) {
       toast("관리자만 계정을 관리할 수 있습니다.");
-      name = "orders";
+      name = defaultModuleForGroup();
     }
     if (state.module === "orders" && name !== "orders") {
       discardOrderDrafts();
@@ -859,16 +862,51 @@
   }
 
   function buyerRoleFoot(role) {
+    if (isSmdGroupOnly()) return "SMD";
     if (role === "admin") return "구매 관리자";
     if (role === "approver") return "구매 승인자";
     return "구매 담당";
   }
 
-  function syncAccountsNav() {
+  function isSmdGroupOnly() {
+    return !supplier && String(state.buyerGroup || "").trim() === "SMD";
+  }
+
+  function canOpenModule(name) {
+    if (supplier || !isSmdGroupOnly()) return true;
+    return name === "smd";
+  }
+
+  function defaultModuleForGroup() {
+    return isSmdGroupOnly() ? "smd" : "orders";
+  }
+
+  function syncGroupNav() {
+    if (supplier) return;
+    const smdOnly = isSmdGroupOnly();
+    const hide = (node, on) => {
+      if (node) node.hidden = !!on;
+    };
+    hide($("nav-orders"), smdOnly);
+    hide(document.querySelector('.nav > .nav-item[data-module="prices"]'), smdOnly);
+    hide(document.querySelector('.nav > .nav-item[data-module="items"]'), smdOnly);
+    hide($("nav-products"), smdOnly);
+    hide(document.querySelector('.nav > .nav-item[data-module="vendors"]'), smdOnly);
+    hide($("nav-smd"), false);
+    hide($("nav-sales"), smdOnly);
+    hide(document.querySelector('.nav > .nav-item[data-module="audit"]'), smdOnly);
     const accountsNav = $("nav-accounts");
-    if (!accountsNav || supplier) return;
-    accountsNav.hidden = !isBuyerAdmin();
-    if (!isBuyerAdmin() && state.module === "accounts") openModule("orders");
+    if (accountsNav) accountsNav.hidden = smdOnly || !isBuyerAdmin();
+    if (smdOnly && state.module !== "smd") {
+      openModule("smd", { smdView: "quality" });
+    } else if (!isBuyerAdmin() && state.module === "accounts") {
+      openModule(defaultModuleForGroup());
+    }
+  }
+
+  function syncAccountsNav() {
+    if (supplier) return;
+    syncGroupNav();
   }
 
   function canRejectPrice(price) {
@@ -946,7 +984,7 @@
       help.replaceChildren(
         el("p", {}, "1. 관리자·담당·승인자 아이디로 로그인합니다. 계정은 DB에서 관리합니다."),
         el("p", {}, "2. 단가 변경요청은 협력사가 하고, 담당은 검토, 승인자는 결제 공문 첨부 후 최종승인·반려합니다."),
-        el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다. 계정은 ADMIN(포털전체)·영업·회계·생산·SMD·구매 그룹으로 구분합니다."),
+        el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다. 계정은 ADMIN(포털전체)·영업·회계·생산·SMD·구매 그룹으로 구분하며, SMD 그룹은 SMD 메뉴만 사용합니다."),
         el("p", {}, "4. 제품은 회사((주)지에스테크·지엠에스이모빌리티(주))별 생산품이며 BOM 기준으로 씁니다."),
         el("p", {}, "5. 영업 탭에서 입고처·프로젝트·수주(EDI PDF)를 관리합니다. 수주는 PDF 불러오기로 스케줄 테이블을 등록합니다."),
         el("p", {}, "6. SMD 양품관리: 일반 프로젝트는 SMD 단일 표, BEV3만 1차·2차기입입니다. 저장 시 PSI 소요에 반영됩니다."),
@@ -6991,6 +7029,9 @@
       const foot = document.querySelector(".nav-foot");
       if (foot) foot.textContent = buyerRoleFoot(state.buyerRole);
       syncAccountsNav();
+      if (isSmdGroupOnly() && state.module !== "smd") {
+        openModule("smd", { smdView: "quality" });
+      }
     }
     loadSuppliers();
     finishBoot();
