@@ -2,11 +2,9 @@
 
 - BEV3: 양품 소요량 / 불량 소요량 / 입고수량 / 재고현황 (PSI 정리)
 - 그 외: 소요량 / 입고 / 재고현황 (CSS50V PSI 정리)
-자재는 프로젝트별 psi_items에 등록한다.
 
-BEV3 불량 소요량 수식(예: =H70*2+H71*3+…)은 ST별 불량×소요를 가리키므로
-자재↔공정(ST) 매핑을 psi_item_usages(kind=defect)에 둔다.
-양품 소요는 제품군(76C/77C/80C)×소요(kind=good)이다.
+PART NO 기본 출처는 프로젝트 제품 BOM 자재(품목코드)이다.
+BEV3는 엑셀 불량 소요 수식의 ST 매핑을 같은 PART NO에 덧씌운다.
 """
 
 from __future__ import annotations
@@ -20,9 +18,11 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.tokens import require_buyer
-from app.models.catalog import Item
+from app.models.catalog import Item, Price
 from app.models.product import Bom, BomLine, Product
 from app.models.psi import PsiEntry, PsiItem, PsiItemUsage
+from app.models.supplier import Supplier
+from app.routers.materials import tip_products_for_project
 from app.routers.products import ensure_companies
 from app.routers.suppliers import db_session
 from app.services.audit import actor_name, add_audit, audit_public
@@ -217,46 +217,198 @@ def _calc_stock(
     return result
 
 
-def _bom_usages_for_project(db: Session, project: str) -> dict[str, list[dict]]:
-    """품목코드 → 해당 프로젝트 제품 BOM 사용처."""
-    name = (project or "").strip()
-    products = [
-        row
-        for row in db.scalars(select(Product).where(Product.use_status == "사용", Product.project == name)).all()
-    ]
-    if not products:
-        return {}
-    product_by_id = {row.id: row for row in products}
+def _product_group_key(product: Product) -> str:
+    """양품 소요 집계 키. BEV3는 제품명/코드의 76C·77C·80C 계열을 우선한다."""
+    blob = f"{product.code or ''} {product.name or ''}".upper()
+    for key in ("80CN", "80C", "77C", "77B", "76C", "81C", "81B", "79B", "80B"):
+        if key in blob.replace(" ", ""):
+            return key
+    return (product.code or "").strip() or (product.name or "").strip()
+
+
+def _vendor_name_for_item(db: Session, item_id: int, cache: dict[int, str]) -> str:
+    if item_id in cache:
+        return cache[item_id]
+    price = db.scalar(
+        select(Price)
+        .where(Price.item_id == item_id, Price.status.in_(("적용중", "검토완료", "승인대기", "작성")))
+        .order_by(Price.id.desc())
+    )
+    name = ""
+    if price is not None:
+        supplier = db.get(Supplier, price.supplier_id)
+        if supplier is not None:
+            name = (supplier.name or "").strip()
+    cache[item_id] = name
+    return name
+
+
+def _bom_parts_for_project(db: Session, project: str) -> list[dict]:
+    """프로젝트 최신(말단) 제품 BOM에서 자재 PART NO 목록을 만든다."""
+    tips = tip_products_for_project(db, project)
+    if not tips:
+        tips = [
+            row
+            for row in db.scalars(
+                select(Product).where(Product.use_status == "사용", Product.project == (project or "").strip())
+            ).all()
+        ]
+    if not tips:
+        return []
+    product_by_id = {row.id: row for row in tips}
     boms = db.scalars(select(Bom).where(Bom.product_id.in_(list(product_by_id)))).all()
     bom_to_product = {bom.id: product_by_id[bom.product_id] for bom in boms if bom.product_id in product_by_id}
     if not bom_to_product:
-        return {}
+        return []
     lines = db.scalars(select(BomLine).where(BomLine.bom_id.in_(list(bom_to_product)))).all()
     item_ids = {line.component_item_id for line in lines}
     items = {
-        row.id: row
-        for row in db.scalars(select(Item).where(Item.id.in_(item_ids))).all()
+        row.id: row for row in db.scalars(select(Item).where(Item.id.in_(item_ids))).all()
     } if item_ids else {}
-    out: dict[str, list[dict]] = {}
+    vendor_cache: dict[int, str] = {}
+    aggregated: dict[str, dict] = {}
     for line in lines:
         product = bom_to_product.get(line.bom_id)
         item = items.get(line.component_item_id)
         if product is None or item is None:
             continue
-        code = (item.code or "").strip()
+        code = (item.code or "").strip().upper()
         if not code:
             continue
-        out.setdefault(code.upper(), []).append(
+        entry = aggregated.setdefault(
+            code,
+            {
+                "part_no": code,
+                "spec": ((item.spec or "").strip() or (item.name or "").strip())[:120],
+                "vendor_name": _vendor_name_for_item(db, item.id, vendor_cache)[:100],
+                "products_used": [],
+                "good": {},  # ref_key -> qty_per (max/same)
+            },
+        )
+        ref = _product_group_key(product)
+        qty = float(line.qty_per or 0)
+        prev = entry["good"].get(ref)
+        if prev is None or qty > prev:
+            entry["good"][ref] = qty
+        entry["products_used"].append(
             {
                 "product_code": product.code,
                 "product_name": product.name,
-                "qty_per": float(line.qty_per or 0),
+                "qty_per": qty,
             }
         )
-    for key, rows in out.items():
-        rows.sort(key=lambda item: item["product_code"])
-        out[key] = rows
+    out: list[dict] = []
+    for code in sorted(aggregated.keys()):
+        entry = aggregated[code]
+        products = entry["products_used"]
+        products.sort(key=lambda row: row["product_code"])
+        # 동일 제품 중복 제거
+        seen: set[str] = set()
+        uniq = []
+        for row in products:
+            if row["product_code"] in seen:
+                continue
+            seen.add(row["product_code"])
+            uniq.append(row)
+        entry["products_used"] = uniq
+        entry["good"] = [(ref, qty) for ref, qty in sorted(entry["good"].items())]
+        out.append(entry)
     return out
+
+
+def _bom_usages_for_project(db: Session, project: str) -> dict[str, list[dict]]:
+    """품목코드 → 해당 프로젝트 제품 BOM 사용처."""
+    out: dict[str, list[dict]] = {}
+    for part in _bom_parts_for_project(db, project):
+        out[part["part_no"]] = part["products_used"]
+    return out
+
+
+def _import_from_project_bom(db: Session, project: str, *, only_missing: bool = True) -> int:
+    """프로젝트 제품 BOM 자재를 PSI PART NO로 등록하고 양품 소요(good)를 맞춘다.
+
+    기존 불량(ST) 매핑은 유지한다. only_missing이면 없는 PART만 추가하고
+    이미 있는 자재의 양품 소요만 갱신한다.
+    """
+    project_name = (project or "").strip()
+    if not project_name:
+        raise AppError("invalid_project", "프로젝트를 선택하세요.")
+    parts = _bom_parts_for_project(db, project_name)
+    if not parts:
+        return 0
+    changed = 0
+    for index, part in enumerate(parts):
+        part_no = _clean_part_no(part["part_no"])
+        row = db.scalar(select(PsiItem).where(PsiItem.project == project_name, PsiItem.part_no == part_no))
+        created = False
+        if row is None:
+            row = PsiItem(project=project_name, part_no=part_no, opening_stock=0)
+            db.add(row)
+            created = True
+        elif only_missing:
+            # 양품 소요만 BOM 기준으로 갱신
+            pass
+        if created or not only_missing:
+            if not row.vendor_name:
+                row.vendor_name = (part.get("vendor_name") or "")[:100]
+            if not row.spec:
+                row.spec = (part.get("spec") or "")[:120]
+            row.sort_order = index + 1
+            row.updated_at = datetime.utcnow()
+        elif created is False and only_missing:
+            if not row.vendor_name and part.get("vendor_name"):
+                row.vendor_name = str(part["vendor_name"])[:100]
+            if not row.spec and part.get("spec"):
+                row.spec = str(part["spec"])[:120]
+        # good 갱신 + defect 유지
+        defect_rows = db.scalars(
+            select(PsiItemUsage).where(
+                PsiItemUsage.project == project_name,
+                PsiItemUsage.part_no == part_no,
+                PsiItemUsage.kind == "defect",
+            )
+        ).all()
+        usages = [
+            PsiUsageBody(kind="good", ref_key=ref, qty_per=qty)
+            for ref, qty in part.get("good") or []
+        ] + [
+            PsiUsageBody(kind="defect", ref_key=usage.ref_key, qty_per=float(usage.qty_per or 0))
+            for usage in defect_rows
+        ]
+        _replace_usages(db, project_name, part_no, usages)
+        changed += 1
+    return changed
+
+
+def _overlay_bev3_defect_from_catalog(db: Session) -> int:
+    """엑셀 불량 ST 매핑을 동일 PART NO에 덧씌운다(양품 good은 유지)."""
+    project = "BEV3"
+    touched = 0
+    for item in BEV3_PSI_CATALOG:
+        part_no = _clean_part_no(str(item["part_no"]))
+        psi_row = db.scalar(select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no))
+        if psi_row is None:
+            continue
+        good_rows = db.scalars(
+            select(PsiItemUsage).where(
+                PsiItemUsage.project == project,
+                PsiItemUsage.part_no == part_no,
+                PsiItemUsage.kind == "good",
+            )
+        ).all()
+        good = [{"ref_key": usage.ref_key, "qty_per": float(usage.qty_per or 0)} for usage in good_rows]
+        if not good and item.get("good"):
+            good = [{"ref_key": ref, "qty_per": qty} for ref, qty in item["good"]]
+        usages = [
+            PsiUsageBody(kind="good", ref_key=entry["ref_key"], qty_per=entry["qty_per"])
+            for entry in good
+        ] + [
+            PsiUsageBody(kind="defect", ref_key=ref, qty_per=qty)
+            for ref, qty in item.get("defect") or []
+        ]
+        _replace_usages(db, project, part_no, usages)
+        touched += 1
+    return touched
 
 
 class PsiCellBody(BaseModel):
@@ -474,12 +626,15 @@ def psi_board(
     day_keys = [day.isoformat() for day in days]
     rows = _rows_for(project_name)
     input_keys = _input_keys(project_name)
-    if _is_bev3(project_name):
-        existing = db.scalar(select(PsiItem).where(PsiItem.project == project_name).limit(1))
-        if existing is None:
-            # 엑셀 PSI 정리 PART NO를 기본 자재로 자동 등록
-            _apply_bev3_catalog(db, only_missing=False)
-            db.commit()
+    existing = db.scalar(select(PsiItem).where(PsiItem.project == project_name).limit(1))
+    if existing is None:
+        # 프로젝트 제품 BOM 자재 PART NO를 기본으로 등록
+        _import_from_project_bom(db, project_name, only_missing=False)
+        if _is_bev3(project_name):
+            # BOM에 없는 엑셀 PART도 보강하고, ST 불량 매핑을 덧씌운다
+            _apply_bev3_catalog(db, only_missing=True)
+            _overlay_bev3_defect_from_catalog(db)
+        db.commit()
     items = list(
         db.scalars(
             select(PsiItem)
@@ -542,10 +697,12 @@ def psi_board(
         "st_tables": st_tables,
         "good_tables": good_tables,
         "st_mapping_note": (
-            "BEV3 PSI는 엑셀『BEV3 PSI 정리』시트의 PART NO를 그대로 씁니다. "
-            "불량 소요 수식(=ST불량×소요)으로 ST별 자재 테이블을 만듭니다."
-            if _is_bev3(project_name)
-            else "일반 프로젝트 PSI는 소요·입고·재고만 관리합니다."
+            "PART NO는 프로젝트 제품 BOM 자재코드에서 불러옵니다. "
+            + (
+                "BEV3는 엑셀 불량 소요 수식으로 ST별 소요를 덧씌웁니다."
+                if _is_bev3(project_name)
+                else "양품 소요는 BOM 소요량을 기준으로 둡니다."
+            )
         ),
     }
 
@@ -672,27 +829,68 @@ def upsert_psi_item(
     }
 
 
+@router.post("/psi/import-bom")
+def import_psi_from_bom(
+    project: str = Query(...),
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    """프로젝트 제품 BOM 자재 PART NO를 PSI에 불러온다."""
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    project_name = (project or "").strip()
+    if not project_name:
+        raise AppError("invalid_project", "프로젝트를 선택하세요.")
+    added = _import_from_project_bom(db, project_name, only_missing=False)
+    overlay = 0
+    if _is_bev3(project_name):
+        _apply_bev3_catalog(db, only_missing=True)
+        overlay = _overlay_bev3_defect_from_catalog(db)
+    if added == 0 and overlay == 0:
+        raise AppError("empty_bom", "이 프로젝트 제품에 BOM 자재가 없습니다.")
+    audit = add_audit(
+        db,
+        user=user,
+        action="등록",
+        target=project_name,
+        after=f"bom={added},st={overlay}",
+        note="PSI BOM PART NO 불러오기",
+    )
+    db.commit()
+    db.refresh(audit)
+    return {"project": project_name, "items": added, "st_overlay": overlay, "audit": audit_public(audit)}
+
+
 @router.post("/psi/seed-bev3")
 def seed_bev3_psi(
     authorization: str | None = Header(default=None),
     db: Session = Depends(db_session),
 ) -> dict:
-    """BEV3 PSI 정리 시트의 PART NO·ST 소요 매핑을 다시 맞춘다."""
+    """BEV3: BOM PART를 우선 불러오고, 엑셀 ST 불량 매핑을 맞춘다."""
     user = actor_name(authorization)
     require_buyer(authorization)
     project = "BEV3"
-    upserted = _apply_bev3_catalog(db, only_missing=False)
+    bom_count = _import_from_project_bom(db, project, only_missing=False)
+    excel_count = _apply_bev3_catalog(db, only_missing=True)
+    overlay = _overlay_bev3_defect_from_catalog(db)
     audit = add_audit(
         db,
         user=user,
         action="등록",
         target="BEV3",
-        after=f"{upserted}자재",
-        note="PSI BEV3 엑셀 PART NO 시드",
+        after=f"bom={bom_count},excel={excel_count},st={overlay}",
+        note="PSI BEV3 BOM+엑셀 ST 동기화",
     )
     db.commit()
     db.refresh(audit)
-    return {"project": project, "items": upserted, "audit": audit_public(audit)}
+    return {
+        "project": project,
+        "items": bom_count + excel_count,
+        "bom_items": bom_count,
+        "excel_items": excel_count,
+        "st_overlay": overlay,
+        "audit": audit_public(audit),
+    }
 
 
 @router.delete("/psi/items")

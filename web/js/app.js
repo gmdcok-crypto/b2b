@@ -383,10 +383,11 @@
             run: savePsiBoard
           },
           "|",
-          { label: "자재추가", run: addPsiItem }
+          { label: "자재추가", run: addPsiItem },
+          { label: "BOM불러오기", run: importPsiFromBom }
         ];
         if (isBev3) {
-          cmds.push({ label: "엑셀PART동기화", run: seedBev3Psi });
+          cmds.push({ label: "엑셀ST동기화", run: seedBev3Psi });
         }
         cmds.push(
           "|",
@@ -6062,20 +6063,40 @@
       .catch((error) => toast(error.message || "자재를 추가하지 못했습니다."));
   }
 
+  function importPsiFromBom() {
+    const project = state.psiProject || materialProjectNames()[0] || "";
+    if (!project) {
+      toast("프로젝트를 먼저 선택하세요.");
+      return;
+    }
+    if (!window.confirm(project + " 제품 BOM 자재 PART NO를 PSI에 불러올까요?\n(기초재고·일자 수량은 유지됩니다)")) return;
+    fetch(apiBase() + "/psi/import-bom?project=" + encodeURIComponent(project), {
+      method: "POST",
+      headers: authHeaders(true)
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "BOM 불러오기에 실패했습니다.");
+        toast("BOM PART " + (body.items || 0) + "건 반영");
+        loadPsiBoard(false);
+      })
+      .catch((error) => toast(error.message || "BOM 불러오기에 실패했습니다."));
+  }
+
   function seedBev3Psi() {
-    if (!window.confirm("BEV3 엑셀 PSI 정리 시트의 PART NO·업체·규격·ST 소요를 다시 맞출까요?\n(기초재고·일자 수량은 유지됩니다)")) return;
+    if (!window.confirm("BEV3: 제품 BOM PART + 엑셀 ST 불량 소요 매핑을 다시 맞출까요?\n(기초재고·일자 수량은 유지됩니다)")) return;
     fetch(apiBase() + "/psi/seed-bev3", {
       method: "POST",
       headers: authHeaders(true)
     })
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.message || "엑셀 PART 동기화에 실패했습니다.");
-        toast("엑셀 PART NO " + (body.items || 0) + "건 반영");
+        if (!response.ok) throw new Error(body.message || "BEV3 동기화에 실패했습니다.");
+        toast("BOM " + (body.bom_items || 0) + " · 엑셀보강 " + (body.excel_items || 0) + " · ST " + (body.st_overlay || 0));
         state.psiProject = "BEV3";
         loadPsiBoard(false);
       })
-      .catch((error) => toast(error.message || "엑셀 PART 동기화에 실패했습니다."));
+      .catch((error) => toast(error.message || "BEV3 동기화에 실패했습니다."));
   }
 
   function formatPsiUsageList(rows) {
