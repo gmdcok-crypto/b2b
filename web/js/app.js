@@ -948,8 +948,8 @@
         el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다."),
         el("p", {}, "4. 제품은 회사((주)지에스테크·지엠에스이모빌리티(주))별 생산품이며 BOM 기준으로 씁니다."),
         el("p", {}, "5. 영업 탭에서 입고처·프로젝트·수주(EDI PDF)를 관리합니다. 수주는 PDF 불러오기로 스케줄 테이블을 등록합니다."),
-        el("p", {}, "6. SMD 양품관리: 일반 프로젝트는 SMD 단일 표, BEV3만 1차·2차기입입니다."),
-        el("p", {}, "7. 발주 > PSI 관리: 프로젝트별 부자재 소요·입고·재고를 기입합니다. BEV3는 양품/불량 소요를 분리합니다."),
+        el("p", {}, "6. SMD 양품관리: 일반 프로젝트는 SMD 단일 표, BEV3만 1차·2차기입입니다. 저장 시 PSI 소요에 반영됩니다."),
+        el("p", {}, "7. 발주 > PSI 관리: 양산품·부자재 입고·재고를 기입합니다. 소요량은 SMD(조립·불량)에서 자동 반영됩니다."),
         el("p", {}, "7. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
       );
     }
@@ -1334,7 +1334,16 @@
         else if (state.psiPanel === "st") {
           meta.textContent = (board.project || "") + " · ST별 소요 " + ((board.st_tables || []).length) + "공정";
         } else {
-          meta.textContent = (board.project || "") + " · " + tmpl + " · 자재 " + items.length + " · 일수 " + (board.days || []).length + (dirty ? " · 미저장 " + dirty : "");
+          meta.textContent =
+            (board.project || "") +
+            " · " +
+            tmpl +
+            (board.smd_linked ? " · SMD연동" : "") +
+            " · 자재 " +
+            items.length +
+            " · 일수 " +
+            (board.days || []).length +
+            (dirty ? " · 미저장 " + dirty : "");
         }
       }
       host.onclick = null;
@@ -6686,7 +6695,8 @@
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.message || "양품 저장에 실패했습니다.");
-        toast("양품 수량을 저장했습니다.");
+        const psiNote = body.psi_synced_cells ? " · PSI소요 " + body.psi_synced_cells + "칸 반영" : "";
+        toast("양품 수량을 저장했습니다." + psiNote);
         loadSmdBoard(false);
       })
       .catch((error) => toast(error.message || "양품 저장에 실패했습니다."));

@@ -347,14 +347,33 @@ def save_smd_cells(
                 row.updated_at = datetime.utcnow()
         saved += 1
         projects.add(project)
+    # 저장한 일자 구간의 SMD 수량으로 PSI 소요 반영 (BEV3=ST, 그 외=조립+불량)
+    psi_synced = 0
+    day_span: dict[str, list[date]] = {}
+    for cell in body.cells:
+        project = (cell.project or "").strip()
+        if not project:
+            continue
+        try:
+            day = _parse_day(cell.day)
+        except AppError:
+            continue
+        day_span.setdefault(project, []).append(day)
+    if day_span:
+        from app.routers.psi import sync_psi_usage_from_smd
+
+        for project, days in day_span.items():
+            result = sync_psi_usage_from_smd(db, project, min(days), max(days))
+            psi_synced += int(result.get("cells") or 0)
+
     audit = add_audit(
         db,
         user=user,
         action="수정",
         target=",".join(sorted(projects))[:100] or "smd",
-        after=f"{saved}셀",
+        after=f"{saved}셀" + (f",psi={psi_synced}" if psi_synced else ""),
         note="SMD 양품관리",
     )
     db.commit()
     db.refresh(audit)
-    return {"saved": saved, "audit": audit_public(audit)}
+    return {"saved": saved, "psi_synced_cells": psi_synced, "audit": audit_public(audit)}

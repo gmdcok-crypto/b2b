@@ -4,11 +4,11 @@
 - 그 외: 소요량 / 입고 / 재고현황 (CSS50V PSI 정리)
 
 PSI 자재는 품목 마스터의 양산품·구분(부자재)만 허용한다.
-- 추가: 양산품·부자재 품목만 등록
-- 수정: 업체/규격/기초재고·일자 수량
-- 삭제: PSI에서 제거(+제외 목록)
-BOM/엑셀 동기화도 같은 범위만 넣고, 이미 등록된 비부자재는 보드 조회 시 정리한다.
-BEV3는 엑셀 불량 소요 수식의 ST 매핑을 같은 PART NO에 덧씌운다.
+소요량은 SMD에서 자동 반영한다.
+- BEV3 양품: 1차 조립수량 × 제품군 good 매핑
+- BEV3 불량: 2차 ST 불량수 × ST defect 매핑
+- 그 외: (조립수량 + 불량합계) × BOM 원단위 (ST 없음)
+입고·기초재고만 PSI에서 직접 기입한다.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from app.core.tokens import require_buyer
 from app.models.catalog import Item, Price
 from app.models.product import Bom, BomLine, Product
 from app.models.psi import PsiEntry, PsiItem, PsiItemExclusion, PsiItemUsage
+from app.models.smd import SmdEntry
 from app.models.supplier import Supplier
 from app.routers.materials import tip_products_for_project
 from app.routers.products import ensure_companies
@@ -41,14 +42,14 @@ def _clean_part_no(value: str) -> str:
     return code
 
 BEV3_ROWS: list[dict] = [
-    {"key": "good_use", "label": "양품 소요량", "input": True},
-    {"key": "defect_use", "label": "불량 소요량", "input": True},
+    {"key": "good_use", "label": "양품 소요량", "input": False, "calc": "smd"},
+    {"key": "defect_use", "label": "불량 소요량", "input": False, "calc": "smd"},
     {"key": "inbound", "label": "입고수량", "input": True},
     {"key": "stock", "label": "재고현황", "input": False, "calc": "stock"},
 ]
 
 GENERAL_ROWS: list[dict] = [
-    {"key": "use", "label": "소요량", "input": True},
+    {"key": "use", "label": "소요량", "input": False, "calc": "smd"},
     {"key": "inbound", "label": "입고", "input": True},
     {"key": "stock", "label": "재고현황", "input": False, "calc": "stock"},
 ]
@@ -174,6 +175,315 @@ def _rows_for(project: str) -> list[dict]:
 
 def _input_keys(project: str) -> set[str]:
     return {row["key"] for row in _rows_for(project) if row.get("input")}
+
+
+def _value_keys(project: str) -> set[str]:
+    """보드에 표시·집계하는 행(재고 제외). SMD 연동 소요 포함."""
+    return {row["key"] for row in _rows_for(project) if row.get("key") != "stock"}
+
+
+def _normalize_product_group(key: str) -> str:
+    text = (key or "").strip().upper().replace(" ", "")
+    if text.startswith("80"):
+        return "80C"
+    if text.startswith("77"):
+        return "77C"
+    if text.startswith("76"):
+        return "76C"
+    return text
+
+
+def _parse_defect_ref(ref_key: str) -> tuple[str, str] | None:
+    """불량 매핑 ref → (SMD 2차 group key, ST). 예: 76C_7ST → (76C, 7ST)."""
+    text = (ref_key or "").strip()
+    upper = text.upper()
+    mapping = (
+        ("80CN_", "80C,CN"),
+        ("80C_", "80C,CN"),
+        ("77C_", "77C"),
+        ("76C_", "76C"),
+    )
+    for prefix, smd_group in mapping:
+        if upper.startswith(prefix):
+            return smd_group, text[len(prefix) :]
+    return None
+
+
+def _upsert_psi_entry(
+    db: Session,
+    *,
+    project: str,
+    part_no: str,
+    row_key: str,
+    day: date,
+    qty: float,
+) -> bool:
+    """수량 반영. 0이면 행 삭제. 변경 여부 반환."""
+    row = db.scalar(
+        select(PsiEntry).where(
+            PsiEntry.project == project,
+            PsiEntry.part_no == part_no,
+            PsiEntry.row_key == row_key,
+            PsiEntry.day == day,
+        )
+    )
+    qty = float(qty or 0)
+    if qty == 0:
+        if row is None:
+            return False
+        db.delete(row)
+        return True
+    if row is None:
+        db.add(
+            PsiEntry(
+                project=project,
+                part_no=part_no,
+                row_key=row_key,
+                day=day,
+                qty=qty,
+            )
+        )
+        return True
+    if float(row.qty or 0) == qty:
+        return False
+    row.qty = qty
+    row.updated_at = datetime.utcnow()
+    return True
+
+
+def _catalog_usages_fallback() -> dict[str, dict[str, list[dict]]]:
+    out: dict[str, dict[str, list[dict]]] = {}
+    for item in BEV3_PSI_CATALOG:
+        part_no = str(item.get("part_no") or "").strip().upper()
+        if not part_no:
+            continue
+        out[part_no] = {
+            "good": [{"ref_key": ref, "qty_per": float(qty)} for ref, qty in item.get("good") or []],
+            "defect": [{"ref_key": ref, "qty_per": float(qty)} for ref, qty in item.get("defect") or []],
+        }
+    return out
+
+
+def _smd_assembly_by_group(
+    db: Session,
+    project: str,
+    start: date,
+    end: date,
+) -> dict[str, dict[str, float]]:
+    """제품군(76C/77C/80C) × 일자 → SMD 1차 조립수량 합."""
+    tips = tip_products_for_project(db, project)
+    code_to_group = {
+        (row.code or "").strip(): _normalize_product_group(_product_group_key(row))
+        for row in tips
+        if (row.code or "").strip()
+    }
+    if not code_to_group:
+        return {}
+    entries = db.scalars(
+        select(SmdEntry).where(
+            SmdEntry.project == project,
+            SmdEntry.stage == 1,
+            SmdEntry.row_key == "assembly_qty",
+            SmdEntry.day >= start,
+            SmdEntry.day <= end,
+            SmdEntry.product_code.in_(list(code_to_group)),
+        )
+    ).all()
+    out: dict[str, dict[str, float]] = {}
+    for entry in entries:
+        group = code_to_group.get((entry.product_code or "").strip())
+        if not group:
+            continue
+        day_key = entry.day.isoformat()
+        bucket = out.setdefault(group, {})
+        bucket[day_key] = float(bucket.get(day_key) or 0) + float(entry.qty or 0)
+    return out
+
+
+def _smd_defect_by_st(
+    db: Session,
+    project: str,
+    start: date,
+    end: date,
+) -> dict[tuple[str, str], dict[str, float]]:
+    """(SMD group, ST) × 일자 → SMD 2차 불량 수."""
+    entries = db.scalars(
+        select(SmdEntry).where(
+            SmdEntry.project == project,
+            SmdEntry.stage == 2,
+            SmdEntry.day >= start,
+            SmdEntry.day <= end,
+        )
+    ).all()
+    out: dict[tuple[str, str], dict[str, float]] = {}
+    for entry in entries:
+        group = (entry.product_code or "").strip()
+        st = (entry.row_key or "").strip()
+        if not group or not st:
+            continue
+        day_key = entry.day.isoformat()
+        bucket = out.setdefault((group, st), {})
+        bucket[day_key] = float(entry.qty or 0)
+    return out
+
+
+def _smd_stage1_by_product(
+    db: Session,
+    project: str,
+    start: date,
+    end: date,
+) -> dict[str, dict[str, dict[str, float]]]:
+    """제품코드 × 일자 → {assembly, defect_total}. ST 없는 프로젝트용."""
+    from app.routers.smd import _stage1_defect_keys
+
+    defect_keys = set(_stage1_defect_keys(project))
+    entries = db.scalars(
+        select(SmdEntry).where(
+            SmdEntry.project == project,
+            SmdEntry.stage == 1,
+            SmdEntry.day >= start,
+            SmdEntry.day <= end,
+        )
+    ).all()
+    out: dict[str, dict[str, dict[str, float]]] = {}
+    for entry in entries:
+        code = (entry.product_code or "").strip()
+        row_key = (entry.row_key or "").strip()
+        if not code or not row_key:
+            continue
+        day_key = entry.day.isoformat()
+        bucket = out.setdefault(code, {}).setdefault(day_key, {"assembly": 0.0, "defect_total": 0.0})
+        qty = float(entry.qty or 0)
+        if row_key == "assembly_qty":
+            bucket["assembly"] = qty
+        elif row_key in defect_keys:
+            bucket["defect_total"] = float(bucket.get("defect_total") or 0) + qty
+    return out
+
+
+def _sync_bev3_psi_from_smd(
+    db: Session,
+    project_name: str,
+    day_keys: list[str],
+    items: list[PsiItem],
+) -> int:
+    usage_map = _usages_by_part(db, project_name)
+    catalog = _catalog_usages_fallback()
+    start = date.fromisoformat(day_keys[0])
+    end = date.fromisoformat(day_keys[-1])
+    assembly = _smd_assembly_by_group(db, project_name, start, end)
+    defects = _smd_defect_by_st(db, project_name, start, end)
+    changed = 0
+    for item in items:
+        part_no = (item.part_no or "").strip().upper()
+        mapped = usage_map.get(item.part_no) or usage_map.get(part_no) or {}
+        fallback = catalog.get(part_no) or {}
+        good_usages = list(mapped.get("good") or []) or list(fallback.get("good") or [])
+        defect_usages = list(mapped.get("defect") or []) or list(fallback.get("defect") or [])
+        for day_key in day_keys:
+            day = date.fromisoformat(day_key)
+            good_total = 0.0
+            for usage in good_usages:
+                group = _normalize_product_group(str(usage.get("ref_key") or ""))
+                if not group:
+                    continue
+                qty_per = float(usage.get("qty_per") or 0)
+                good_total += float((assembly.get(group) or {}).get(day_key) or 0) * qty_per
+            if _upsert_psi_entry(
+                db,
+                project=project_name,
+                part_no=item.part_no,
+                row_key="good_use",
+                day=day,
+                qty=good_total,
+            ):
+                changed += 1
+            defect_total = 0.0
+            for usage in defect_usages:
+                parsed = _parse_defect_ref(str(usage.get("ref_key") or ""))
+                if parsed is None:
+                    continue
+                smd_group, st = parsed
+                qty_per = float(usage.get("qty_per") or 0)
+                defect_total += float((defects.get((smd_group, st)) or {}).get(day_key) or 0) * qty_per
+            if _upsert_psi_entry(
+                db,
+                project=project_name,
+                part_no=item.part_no,
+                row_key="defect_use",
+                day=day,
+                qty=defect_total,
+            ):
+                changed += 1
+    return changed
+
+
+def _sync_general_psi_from_smd(
+    db: Session,
+    project_name: str,
+    day_keys: list[str],
+    items: list[PsiItem],
+) -> int:
+    """ST 없음: 소요량 = Σ ((조립 + 불량합계) × BOM qty_per)."""
+    start = date.fromisoformat(day_keys[0])
+    end = date.fromisoformat(day_keys[-1])
+    stage1 = _smd_stage1_by_product(db, project_name, start, end)
+    bom_usages = _bom_usages_for_project(db, project_name)
+    changed = 0
+    for item in items:
+        part_key = (item.part_no or "").strip().upper()
+        usages = bom_usages.get(part_key) or bom_usages.get(item.part_no) or []
+        # BOM 사용처가 없으면 PsiItemUsage good(제품코드) 보조
+        if not usages:
+            mapped = _usages_by_part(db, project_name).get(item.part_no) or {}
+            usages = [
+                {"product_code": row.get("ref_key") or "", "qty_per": float(row.get("qty_per") or 0)}
+                for row in mapped.get("good") or []
+                if row.get("ref_key")
+            ]
+        for day_key in day_keys:
+            day = date.fromisoformat(day_key)
+            total = 0.0
+            for usage in usages:
+                code = (usage.get("product_code") or "").strip()
+                qty_per = float(usage.get("qty_per") or 0)
+                if not code or qty_per == 0:
+                    continue
+                day_vals = (stage1.get(code) or {}).get(day_key) or {}
+                assembly = float(day_vals.get("assembly") or 0)
+                defect_total = float(day_vals.get("defect_total") or 0)
+                total += (assembly + defect_total) * qty_per
+            if _upsert_psi_entry(
+                db,
+                project=project_name,
+                part_no=item.part_no,
+                row_key="use",
+                day=day,
+                qty=total,
+            ):
+                changed += 1
+    return changed
+
+
+def sync_psi_usage_from_smd(db: Session, project: str, start: date, end: date) -> dict:
+    """SMD → PSI 소요 반영.
+
+    - BEV3: 양품=1차 조립×제품군, 불량=2차 ST×ST매핑
+    - 그 외: 소요=1차 (조립+불량합계)×BOM 원단위 (ST 없음)
+    """
+    project_name = (project or "").strip()
+    if not project_name:
+        return {"project": "", "synced": False, "cells": 0}
+    days = _day_list(start, end)
+    day_keys = [day.isoformat() for day in days]
+    items = list(db.scalars(select(PsiItem).where(PsiItem.project == project_name)).all())
+    if not items:
+        return {"project": project_name, "synced": True, "cells": 0}
+    if _is_bev3(project_name):
+        changed = _sync_bev3_psi_from_smd(db, project_name, day_keys, items)
+    else:
+        changed = _sync_general_psi_from_smd(db, project_name, day_keys, items)
+    return {"project": project_name, "synced": True, "cells": changed}
 
 
 def _parse_day(raw: str) -> date:
@@ -740,6 +1050,7 @@ def psi_board(
     day_keys = [day.isoformat() for day in days]
     rows = _rows_for(project_name)
     input_keys = _input_keys(project_name)
+    value_keys = _value_keys(project_name)
     # 양산품·부자재만 유지: 잘못 들어온 전체 자재는 조회 시 정리
     purged = _purge_non_subsidiary(db, project_name)
     existing = db.scalar(select(PsiItem).where(PsiItem.project == project_name).limit(1))
@@ -752,7 +1063,11 @@ def psi_board(
             _apply_bev3_catalog(db, only_missing=True)
             _overlay_bev3_defect_from_catalog(db)
         seeded = True
-    if purged or seeded:
+    # SMD → PSI 소요 (BEV3는 ST, 그 외는 조립+불량합계×BOM)
+    if seeded or purged:
+        db.flush()
+    smd_sync = sync_psi_usage_from_smd(db, project_name, start, end)
+    if purged or seeded or smd_sync.get("cells"):
         db.commit()
     items = list(
         db.scalars(
@@ -770,7 +1085,7 @@ def psi_board(
     ).all()
     by_part: dict[str, dict[str, dict[str, float]]] = {}
     for entry in entries:
-        if entry.row_key not in input_keys:
+        if entry.row_key not in value_keys:
             continue
         part_map = by_part.setdefault(entry.part_no, {})
         row_map = part_map.setdefault(entry.row_key, {})
@@ -781,7 +1096,7 @@ def psi_board(
     items_out: list[dict] = []
     for item in items:
         raw = by_part.get(item.part_no, {})
-        for key in input_keys:
+        for key in value_keys:
             raw.setdefault(key, {})
         values = {key: dict(day_map) for key, day_map in raw.items()}
         values["stock"] = _calc_stock(project_name, values, day_keys, float(item.opening_stock or 0))
@@ -812,6 +1127,8 @@ def psi_board(
         "days": day_keys,
         "rows": rows,
         "items": items_out,
+        "smd_linked": bool(smd_sync.get("synced")),
+        "smd_synced_cells": int(smd_sync.get("cells") or 0),
         "st_groups": BEV3_ST_GROUPS if _is_bev3(project_name) else [],
         "st_tables": st_tables,
         "good_tables": good_tables,
