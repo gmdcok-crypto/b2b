@@ -3,7 +3,7 @@
 - BEV3: 양품 소요량 / 불량 소요량 / 입고수량 / 재고현황 (PSI 정리)
 - 그 외: 소요량 / 입고 / 재고현황 (CSS50V PSI 정리)
 
-PSI는 부자재만 쓴다. PART NO는 프로젝트 제품 BOM 중 부자재(일반구매 등)만 불러온다.
+PSI는 부자재만 쓴다. PART NO는 프로젝트 제품 BOM 중 양산품·구분(부자재)만 불러온다.
 BEV3는 엑셀 불량 소요 수식의 ST 매핑을 같은 PART NO에 덧씌운다.
 """
 
@@ -229,17 +229,15 @@ def _product_group_key(product: Product) -> str:
 def _is_subsidiary_item(item: Item) -> bool:
     """PSI 대상 부자재 여부.
 
-    엑셀 PSI/부자재BOM에 해당하는 구매 부자재는 품목그룹 일반구매로 등록된다.
-    구분(division)·그룹명에 '부자재'가 있으면 포함한다. 양산품·치공구는 제외한다.
+    품목그룹 양산품 중에서 구분(division)이 부자재인 것만 사용한다.
     """
     if (item.use_status or "").strip() != "사용":
         return False
     group = (item.group_name or "").strip()
     division = (item.division or "").strip()
-    blob = f"{group} {division}"
-    if "부자재" in blob:
-        return True
-    return group == "일반구매"
+    if group != "양산품":
+        return False
+    return "부자재" in division
 
 
 def _vendor_name_for_item(db: Session, item_id: int, cache: dict[int, str]) -> str:
@@ -857,7 +855,7 @@ def import_psi_from_bom(
         _apply_bev3_catalog(db, only_missing=True)
         overlay = _overlay_bev3_defect_from_catalog(db)
     if added == 0 and overlay == 0:
-        raise AppError("empty_bom", "이 프로젝트 BOM에 부자재(일반구매) 품목이 없습니다.")
+        raise AppError("empty_bom", "이 프로젝트 BOM에 양산품·부자재 품목이 없습니다.")
     audit = add_audit(
         db,
         user=user,

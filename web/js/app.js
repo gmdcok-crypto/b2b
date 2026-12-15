@@ -6066,7 +6066,7 @@
       toast("프로젝트를 먼저 선택하세요.");
       return;
     }
-    if (!window.confirm(project + " 제품 BOM의 부자재(일반구매) PART NO만 PSI에 불러올까요?\n(기초재고·일자 수량은 유지됩니다)")) return;
+    if (!window.confirm(project + " 제품 BOM의 양산품·부자재 PART NO만 PSI에 불러올까요?\n(기초재고·일자 수량은 유지됩니다)")) return;
     fetch(apiBase() + "/psi/import-bom?project=" + encodeURIComponent(project), {
       method: "POST",
       headers: authHeaders(true)
