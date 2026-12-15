@@ -898,6 +898,59 @@ html.boot .app { visibility: hidden; }
   font-size: 12px;
   padding: 0 4px;
 }
+.psi-note {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #3a4a58;
+  background: #f3f6f8;
+  border-left: 3px solid #7a91a3;
+}
+
+.psi-st-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.psi-st-heading {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: #24323d;
+}
+
+.psi-st-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.psi-st-card {
+  border: 1px solid #d5dee6;
+  background: #fff;
+  padding: 8px 10px 10px;
+}
+
+.psi-st-title {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1f2d38;
+}
+
+.grid.psi-st-table {
+  width: 100%;
+  font-size: 12px;
+}
+
+.grid.psi-st-table th,
+.grid.psi-st-table td {
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+
 .material-empty {
   padding: 24px;
   color: var(--muted);

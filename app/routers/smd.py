@@ -1,7 +1,7 @@
 """SMD 양품관리 API.
 
-- 1차기입: 모든 프로젝트 (조립수량 + 불량유형)
-- 2차기입: BEV3만 (ST별 부자재 소요)
+- BEV3: 1차기입(조립·불량) + 2차기입(ST별)
+- 그 외 프로젝트: CSS50V SMD 시트와 같이 단일 표만
 제품은 설변 계보의 최신(말단) 코드만 대상으로 한다.
 """
 
@@ -26,7 +26,8 @@ from app.services.audit import actor_name, add_audit, audit_public
 
 router = APIRouter(tags=["smd"])
 
-SMD1_DEFECT_ROWS: list[dict] = [
+# BEV3 1차기입 불량항목
+BEV3_DEFECT_ROWS: list[dict] = [
     {"key": "defect_leak", "label": "Leak(TL,OL)", "input": True},
     {"key": "defect_dent", "label": "찍힘", "input": True},
     {"key": "defect_plug", "label": "Plug,D/P", "input": True},
@@ -40,13 +41,38 @@ SMD1_DEFECT_ROWS: list[dict] = [
     {"key": "defect_crack", "label": "Crack", "input": True},
 ]
 
-SMD1_ROWS: list[dict] = (
-    [{"key": "assembly_qty", "label": "조립수량", "input": True}]
-    + SMD1_DEFECT_ROWS
-    + [{"key": "defect_total", "label": "불량 합계", "input": False, "calc": "defect_total"}]
-)
+# CSS50V 등 일반 프로젝트 SMD 시트 불량항목
+GENERAL_DEFECT_ROWS: list[dict] = [
+    {"key": "defect_bubble", "label": "기포", "input": True},
+    {"key": "defect_unformed", "label": "미성형", "input": True},
+    {"key": "defect_sinter_only", "label": "소착", "input": True},
+    {"key": "defect_peel", "label": "박리", "input": True},
+    {"key": "defect_crack_ko", "label": "크랙", "input": True},
+    {"key": "defect_void", "label": "결육", "input": True},
+    {"key": "defect_unmachined", "label": "미가공", "input": True},
+    {"key": "defect_handle", "label": "취급", "input": True},
+    {"key": "defect_etc", "label": "기타", "input": True},
+    {"key": "defect_cf_gage", "label": "CF GAGE", "input": True},
+    {"key": "defect_supplied", "label": "사급불량", "input": True},
+    {"key": "defect_return", "label": "불량반품", "input": True},
+]
 
-SMD1_INPUT_KEYS = {row["key"] for row in SMD1_ROWS if row.get("input")}
+
+def _stage1_rows(project: str) -> list[dict]:
+    defects = BEV3_DEFECT_ROWS if _project_has_stage2(project) else GENERAL_DEFECT_ROWS
+    return (
+        [{"key": "assembly_qty", "label": "조립수량", "input": True}]
+        + defects
+        + [{"key": "defect_total", "label": "불량 합계", "input": False, "calc": "defect_total"}]
+    )
+
+
+def _stage1_input_keys(project: str) -> set[str]:
+    return {row["key"] for row in _stage1_rows(project) if row.get("input")}
+
+
+def _stage1_defect_keys(project: str) -> list[str]:
+    return [row["key"] for row in _stage1_rows(project) if row["key"].startswith("defect_") and row["key"] != "defect_total"]
 
 # BEV3 2차: 품명 그룹별 ST
 SMD2_GROUPS: list[dict] = [
@@ -117,9 +143,8 @@ def _name_matches(name: str, tokens: list[str]) -> bool:
     return any(token.upper().replace(" ", "") in text for token in tokens)
 
 
-def _defect_total(values: dict[str, dict[str, float]], days: list[str]) -> dict[str, float]:
+def _defect_total(values: dict[str, dict[str, float]], days: list[str], defect_keys: list[str]) -> dict[str, float]:
     result: dict[str, float] = {}
-    defect_keys = [row["key"] for row in SMD1_DEFECT_ROWS]
     for day in days:
         total = 0.0
         for key in defect_keys:
@@ -192,13 +217,16 @@ def smd_board(
         row_map[entry.day.isoformat()] = float(entry.qty or 0)
 
     if stage == 1:
+        stage_rows = _stage1_rows(project_name)
+        input_keys = _stage1_input_keys(project_name)
+        defect_keys = _stage1_defect_keys(project_name)
         products_out = []
         for row in tips:
             raw = by_product.get(row.code, {})
-            for key in SMD1_INPUT_KEYS:
+            for key in input_keys:
                 raw.setdefault(key, {})
             values = {key: dict(day_map) for key, day_map in raw.items()}
-            values["defect_total"] = _defect_total(values, day_keys)
+            values["defect_total"] = _defect_total(values, day_keys, defect_keys)
             products_out.append(
                 {
                     **published_product(db, row),
@@ -209,10 +237,11 @@ def smd_board(
             "project": project_name,
             "stage": 1,
             "has_stage2": _project_has_stage2(project_name),
+            "template": "bev3" if _project_has_stage2(project_name) else "general",
             "from": start.isoformat(),
             "to": end.isoformat(),
             "days": day_keys,
-            "rows": SMD1_ROWS,
+            "rows": stage_rows,
             "products": products_out,
             "groups": [],
         }
@@ -280,7 +309,7 @@ def save_smd_cells(
             raise AppError("no_stage2", "이 프로젝트는 SMD 2차기입이 없습니다.")
         if stage == 1:
             code = clean_code(code)
-            if row_key not in SMD1_INPUT_KEYS:
+            if row_key not in _stage1_input_keys(project):
                 raise AppError("invalid_row", f"수정할 수 없는 행입니다: {row_key}")
         else:
             # product_code stores group key for stage 2

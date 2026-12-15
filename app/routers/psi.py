@@ -1,0 +1,713 @@
+"""프로젝트별 PSI 관리 API.
+
+- BEV3: 양품 소요량 / 불량 소요량 / 입고수량 / 재고현황 (PSI 정리)
+- 그 외: 소요량 / 입고 / 재고현황 (CSS50V PSI 정리)
+자재는 프로젝트별 psi_items에 등록한다.
+
+BEV3 불량 소요량 수식(예: =H70*2+H71*3+…)은 ST별 불량×소요를 가리키므로
+자재↔공정(ST) 매핑을 psi_item_usages(kind=defect)에 둔다.
+양품 소요는 제품군(76C/77C/80C)×소요(kind=good)이다.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+
+from fastapi import APIRouter, Depends, Header, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.errors import AppError
+from app.core.tokens import require_buyer
+from app.models.catalog import Item
+from app.models.product import Bom, BomLine, Product
+from app.models.psi import PsiEntry, PsiItem, PsiItemUsage
+from app.routers.products import ensure_companies
+from app.routers.suppliers import db_session
+from app.services.audit import actor_name, add_audit, audit_public
+
+router = APIRouter(tags=["psi"])
+
+
+def _clean_part_no(value: str) -> str:
+    code = (value or "").strip().upper()
+    if not code or len(code) > 40:
+        raise AppError("invalid_part", "PART NO는 1~40자로 입력하세요.")
+    return code
+
+BEV3_ROWS: list[dict] = [
+    {"key": "good_use", "label": "양품 소요량", "input": True},
+    {"key": "defect_use", "label": "불량 소요량", "input": True},
+    {"key": "inbound", "label": "입고수량", "input": True},
+    {"key": "stock", "label": "재고현황", "input": False, "calc": "stock"},
+]
+
+GENERAL_ROWS: list[dict] = [
+    {"key": "use", "label": "소요량", "input": True},
+    {"key": "inbound", "label": "입고", "input": True},
+    {"key": "stock", "label": "재고현황", "input": False, "calc": "stock"},
+]
+
+BEV3_ST_GROUPS: list[dict] = [
+    {"group": "76C", "sts": ["1ST", "2ST", "3ST", "7ST", "검사"]},
+    {"group": "80C,CN", "sts": ["3ST", "4ST", "6ST", "검사"]},
+    {"group": "77C", "sts": ["3ST", "4ST", "5ST", "8ST", "9ST", "10ST", "검사"]},
+]
+
+# BEV3 PSI 정리 시트 수식에서 추출한 자재 카탈로그
+# good: 제품군×소요, defect: 제품군_ST×소요 (불량 1건당)
+BEV3_PSI_CATALOG: list[dict] = [
+    {
+        "part_no": "24298760",
+        "vendor_name": "QUFU(중국)",
+        "spec": "Valve(DB)",
+        "good": [("77C", 1)],
+        "defect": [],
+    },
+    {
+        "part_no": "24299616",
+        "vendor_name": "스피롤인터네셔날㈜",
+        "spec": "Bypass Pin Ø5*55mm",
+        "good": [("77C", 1)],
+        "defect": [],
+    },
+    {
+        "part_no": "8644685",
+        "vendor_name": "승은산업",
+        "spec": "Pin Ø10 * 13.2mm",
+        "good": [("76C", 2), ("80C", 2), ("77C", 4)],
+        "defect": [
+            ("76C_7ST", 2),
+            ("80C_3ST", 2),
+            ("76C_검사", 2),
+            ("80C_검사", 2),
+            ("77C_4ST", 2),
+            ("77C_9ST", 2),
+            ("77C_검사", 4),
+        ],
+    },
+    {
+        "part_no": "24043398",
+        "vendor_name": "승은산업",
+        "spec": "Pin Ø10 * 30mm",
+        "good": [("80C", 2)],
+        "defect": [("80C_6ST", 2), ("80C_검사", 2)],
+    },
+    {
+        "part_no": "11602943",
+        "vendor_name": "태양금속",
+        "spec": "Drain Plug 16.25mm Ø12",
+        "good": [("77C", 2)],
+        "defect": [("77C_3ST", 2), ("77C_검사", 2)],
+    },
+    {
+        "part_no": "24046902",
+        "vendor_name": "태양금속",
+        "spec": "Plug Ø10.63",
+        "good": [("76C", 8), ("77C", 11)],
+        "defect": [
+            ("76C_1ST", 2),
+            ("76C_2ST", 3),
+            ("76C_3ST", 3),
+            ("76C_검사", 8),
+            ("77C_4ST", 2),
+            ("77C_8ST", 3),
+            ("77C_9ST", 2),
+            ("77C_10ST", 4),
+            ("77C_검사", 11),
+        ],
+    },
+    {
+        "part_no": "24042580",
+        "vendor_name": "태양금속",
+        "spec": "Plug Ø10.75",
+        "good": [("80C", 5)],
+        "defect": [("80C_4ST", 5), ("80C_검사", 5)],
+    },
+    {
+        "part_no": "24045578",
+        "vendor_name": "태양금속",
+        "spec": "Orifice Ø1 - Ø6",
+        "good": [("76C", 1)],
+        "defect": [("76C_1ST", 1), ("76C_검사", 1)],
+    },
+    {
+        "part_no": "24297807",
+        "vendor_name": "태양금속",
+        "spec": "Orifice Ø1.25 - Ø8.32",
+        "good": [("77C", 1)],
+        "defect": [("77C_9ST", 1), ("77C_검사", 1)],
+    },
+    {
+        "part_no": "24297808",
+        "vendor_name": "태양금속",
+        "spec": "Orifice Ø1.9 - Ø6",
+        "good": [("77C", 2)],
+        "defect": [("77C_5ST", 1), ("77C_8ST", 1), ("77C_검사", 2)],
+    },
+    {
+        "part_no": "24297810",
+        "vendor_name": "태양금속",
+        "spec": "Orifice Ø1.4 - Ø12.32",
+        "good": [("77C", 1)],
+        "defect": [("77C_5ST", 1), ("77C_검사", 1)],
+    },
+    {"part_no": "24042573", "vendor_name": "태양금속", "spec": "Plug Ø5.25", "good": [], "defect": []},
+    {"part_no": "24042570", "vendor_name": "태양금속", "spec": "Orifice", "good": [], "defect": []},
+    {"part_no": "24042579", "vendor_name": "태양금속", "spec": "Orifice Ø1.37 - Ø5.25", "good": [], "defect": []},
+    {"part_no": "24042568", "vendor_name": "태양금속", "spec": "Plug Ø6.25", "good": [], "defect": []},
+]
+
+
+def _is_bev3(project: str) -> bool:
+    return (project or "").strip().upper() == "BEV3"
+
+
+def _rows_for(project: str) -> list[dict]:
+    return BEV3_ROWS if _is_bev3(project) else GENERAL_ROWS
+
+
+def _input_keys(project: str) -> set[str]:
+    return {row["key"] for row in _rows_for(project) if row.get("input")}
+
+
+def _parse_day(raw: str) -> date:
+    text = (raw or "").strip()[:10]
+    try:
+        return date.fromisoformat(text)
+    except ValueError as exc:
+        raise AppError("invalid_day", "날짜는 YYYY-MM-DD 형식으로 입력하세요.") from exc
+
+
+def _day_list(start: date, end: date) -> list[date]:
+    if end < start:
+        raise AppError("invalid_range", "종료일이 시작일보다 빠릅니다.")
+    if (end - start).days > 92:
+        raise AppError("invalid_range", "조회 기간은 최대 93일입니다.")
+    days: list[date] = []
+    cur = start
+    while cur <= end:
+        days.append(cur)
+        cur += timedelta(days=1)
+    return days
+
+
+def _calc_stock(
+    project: str,
+    values: dict[str, dict[str, float]],
+    days: list[str],
+    opening: float,
+) -> dict[str, float]:
+    """재고 = 기초재고 + 입고 - 소요(양품+불량 또는 단일 소요)."""
+    result: dict[str, float] = {}
+    running = float(opening or 0)
+    inbound = values.get("inbound") or {}
+    if _is_bev3(project):
+        good = values.get("good_use") or {}
+        defect = values.get("defect_use") or {}
+        for day in days:
+            running += float(inbound.get(day) or 0) - float(good.get(day) or 0) - float(defect.get(day) or 0)
+            result[day] = running
+    else:
+        use = values.get("use") or {}
+        for day in days:
+            running += float(inbound.get(day) or 0) - float(use.get(day) or 0)
+            result[day] = running
+    return result
+
+
+def _bom_usages_for_project(db: Session, project: str) -> dict[str, list[dict]]:
+    """품목코드 → 해당 프로젝트 제품 BOM 사용처."""
+    name = (project or "").strip()
+    products = [
+        row
+        for row in db.scalars(select(Product).where(Product.use_status == "사용", Product.project == name)).all()
+    ]
+    if not products:
+        return {}
+    product_by_id = {row.id: row for row in products}
+    boms = db.scalars(select(Bom).where(Bom.product_id.in_(list(product_by_id)))).all()
+    bom_to_product = {bom.id: product_by_id[bom.product_id] for bom in boms if bom.product_id in product_by_id}
+    if not bom_to_product:
+        return {}
+    lines = db.scalars(select(BomLine).where(BomLine.bom_id.in_(list(bom_to_product)))).all()
+    item_ids = {line.component_item_id for line in lines}
+    items = {
+        row.id: row
+        for row in db.scalars(select(Item).where(Item.id.in_(item_ids))).all()
+    } if item_ids else {}
+    out: dict[str, list[dict]] = {}
+    for line in lines:
+        product = bom_to_product.get(line.bom_id)
+        item = items.get(line.component_item_id)
+        if product is None or item is None:
+            continue
+        code = (item.code or "").strip()
+        if not code:
+            continue
+        out.setdefault(code.upper(), []).append(
+            {
+                "product_code": product.code,
+                "product_name": product.name,
+                "qty_per": float(line.qty_per or 0),
+            }
+        )
+    for key, rows in out.items():
+        rows.sort(key=lambda item: item["product_code"])
+        out[key] = rows
+    return out
+
+
+class PsiCellBody(BaseModel):
+    project: str
+    part_no: str
+    row_key: str
+    day: str
+    qty: float = 0
+
+
+class PsiCellsBody(BaseModel):
+    cells: list[PsiCellBody] = Field(default_factory=list)
+
+
+class PsiUsageBody(BaseModel):
+    kind: str
+    ref_key: str
+    qty_per: float = 1
+
+
+class PsiItemBody(BaseModel):
+    project: str
+    part_no: str
+    vendor_name: str = ""
+    spec: str = ""
+    opening_stock: float = 0
+    sort_order: int = 0
+    note: str = ""
+    usages: list[PsiUsageBody] | None = None
+
+
+def _replace_usages(db: Session, project: str, part_no: str, usages: list[PsiUsageBody] | None) -> None:
+    if usages is None:
+        return
+    for row in db.scalars(
+        select(PsiItemUsage).where(PsiItemUsage.project == project, PsiItemUsage.part_no == part_no)
+    ).all():
+        db.delete(row)
+    db.flush()
+    for usage in usages:
+        kind = (usage.kind or "").strip().lower()
+        ref_key = (usage.ref_key or "").strip()
+        if kind not in ("good", "defect") or not ref_key:
+            raise AppError("invalid_usage", "usage kind는 good/defect, ref_key는 필수입니다.")
+        db.add(
+            PsiItemUsage(
+                project=project,
+                part_no=part_no,
+                kind=kind,
+                ref_key=ref_key[:40],
+                qty_per=float(usage.qty_per or 0),
+            )
+        )
+
+
+def _usages_by_part(db: Session, project: str) -> dict[str, dict[str, list[dict]]]:
+    out: dict[str, dict[str, list[dict]]] = {}
+    for row in db.scalars(select(PsiItemUsage).where(PsiItemUsage.project == project)).all():
+        bucket = out.setdefault(row.part_no, {"good": [], "defect": []})
+        kind = row.kind if row.kind in ("good", "defect") else "good"
+        bucket[kind].append({"ref_key": row.ref_key, "qty_per": float(row.qty_per or 0)})
+    for part_map in out.values():
+        part_map["good"].sort(key=lambda item: item["ref_key"])
+        part_map["defect"].sort(key=lambda item: item["ref_key"])
+    return out
+
+
+def _ordered_st_keys() -> list[str]:
+    keys: list[str] = []
+    for group in BEV3_ST_GROUPS:
+        prefix = "80C" if group["group"].startswith("80C") else group["group"]
+        for st in group["sts"]:
+            keys.append(f"{prefix}_{st}")
+    return keys
+
+
+def _build_st_tables(items_out: list[dict]) -> list[dict]:
+    """불량 ST별 자재 소요 테이블. 각 ST에 들어가는 자재·소요량을 묶는다."""
+    by_st: dict[str, list[dict]] = {}
+    for item in items_out:
+        for usage in item.get("defect_usages") or []:
+            ref = (usage.get("ref_key") or "").strip()
+            if not ref:
+                continue
+            by_st.setdefault(ref, []).append(
+                {
+                    "part_no": item.get("part_no") or "",
+                    "vendor_name": item.get("vendor_name") or "",
+                    "spec": item.get("spec") or "",
+                    "qty_per": float(usage.get("qty_per") or 0),
+                }
+            )
+    order = _ordered_st_keys()
+    extra = sorted(key for key in by_st if key not in order)
+    tables: list[dict] = []
+    for key in order + extra:
+        rows = by_st.get(key) or []
+        if not rows:
+            continue
+        rows.sort(key=lambda row: row["part_no"])
+        product = key.split("_", 1)[0] if "_" in key else key
+        st = key.split("_", 1)[1] if "_" in key else key
+        tables.append(
+            {
+                "st_key": key,
+                "product": product,
+                "st": st,
+                "label": key,
+                "materials": rows,
+            }
+        )
+    return tables
+
+
+def _build_good_tables(items_out: list[dict]) -> list[dict]:
+    """양품 제품군별 자재 소요 테이블."""
+    by_ref: dict[str, list[dict]] = {}
+    for item in items_out:
+        for usage in item.get("good_usages") or []:
+            ref = (usage.get("ref_key") or "").strip()
+            if not ref:
+                continue
+            by_ref.setdefault(ref, []).append(
+                {
+                    "part_no": item.get("part_no") or "",
+                    "vendor_name": item.get("vendor_name") or "",
+                    "spec": item.get("spec") or "",
+                    "qty_per": float(usage.get("qty_per") or 0),
+                }
+            )
+    tables: list[dict] = []
+    for key in sorted(by_ref.keys()):
+        rows = by_ref[key]
+        rows.sort(key=lambda row: row["part_no"])
+        tables.append({"product": key, "label": key, "materials": rows})
+    return tables
+
+
+@router.get("/psi/projects")
+def list_psi_projects(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> list[dict]:
+    require_buyer(authorization)
+    ensure_companies(db)
+    names = sorted(
+        {
+            (row.project or "").strip()
+            for row in db.scalars(select(Product).where(Product.use_status == "사용", Product.project != "")).all()
+            if (row.project or "").strip()
+        },
+        key=lambda item: item.lower(),
+    )
+    counts: dict[str, int] = {}
+    for row in db.scalars(select(PsiItem)).all():
+        counts[row.project] = counts.get(row.project, 0) + 1
+    return [
+        {
+            "project": name,
+            "items": counts.get(name, 0),
+            "template": "bev3" if _is_bev3(name) else "general",
+            "has_st_breakdown": _is_bev3(name),
+        }
+        for name in names
+    ]
+
+
+@router.get("/psi/board")
+def psi_board(
+    project: str = Query(...),
+    date_from: str = Query(alias="from"),
+    date_to: str = Query(alias="to"),
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    require_buyer(authorization)
+    ensure_companies(db)
+    project_name = (project or "").strip()
+    if not project_name:
+        raise AppError("invalid_project", "프로젝트를 선택하세요.")
+    start = _parse_day(date_from)
+    end = _parse_day(date_to)
+    days = _day_list(start, end)
+    day_keys = [day.isoformat() for day in days]
+    rows = _rows_for(project_name)
+    input_keys = _input_keys(project_name)
+    items = list(
+        db.scalars(
+            select(PsiItem)
+            .where(PsiItem.project == project_name)
+            .order_by(PsiItem.sort_order, PsiItem.part_no)
+        ).all()
+    )
+    entries = db.scalars(
+        select(PsiEntry).where(
+            PsiEntry.project == project_name,
+            PsiEntry.day >= start,
+            PsiEntry.day <= end,
+        )
+    ).all()
+    by_part: dict[str, dict[str, dict[str, float]]] = {}
+    for entry in entries:
+        if entry.row_key not in input_keys:
+            continue
+        part_map = by_part.setdefault(entry.part_no, {})
+        row_map = part_map.setdefault(entry.row_key, {})
+        row_map[entry.day.isoformat()] = float(entry.qty or 0)
+
+    bom_usages = _bom_usages_for_project(db, project_name)
+    st_usages = _usages_by_part(db, project_name)
+    items_out: list[dict] = []
+    for item in items:
+        raw = by_part.get(item.part_no, {})
+        for key in input_keys:
+            raw.setdefault(key, {})
+        values = {key: dict(day_map) for key, day_map in raw.items()}
+        values["stock"] = _calc_stock(project_name, values, day_keys, float(item.opening_stock or 0))
+        mapped = st_usages.get(item.part_no, {"good": [], "defect": []})
+        items_out.append(
+            {
+                "id": item.id,
+                "part_no": item.part_no,
+                "vendor_name": item.vendor_name or "",
+                "spec": item.spec or "",
+                "opening_stock": float(item.opening_stock or 0),
+                "sort_order": int(item.sort_order or 0),
+                "note": item.note or "",
+                "products_used": bom_usages.get((item.part_no or "").upper(), []),
+                "good_usages": mapped.get("good") or [],
+                "defect_usages": mapped.get("defect") or [],
+                "values": values,
+            }
+        )
+
+    st_tables = _build_st_tables(items_out) if _is_bev3(project_name) else []
+    good_tables = _build_good_tables(items_out) if _is_bev3(project_name) else []
+    return {
+        "project": project_name,
+        "template": "bev3" if _is_bev3(project_name) else "general",
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+        "days": day_keys,
+        "rows": rows,
+        "items": items_out,
+        "st_groups": BEV3_ST_GROUPS if _is_bev3(project_name) else [],
+        "st_tables": st_tables,
+        "good_tables": good_tables,
+        "st_mapping_note": (
+            "BEV3 불량 소요량 수식(=ST불량×소요)으로 ST별 자재 소요 테이블을 만듭니다. "
+            "예: 76C_1ST에는 Orifice Ø1-Ø6×1, Plug Ø10.63×2 등이 들어갑니다."
+            if _is_bev3(project_name)
+            else "일반 프로젝트 PSI는 소요·입고·재고만 관리합니다."
+        ),
+    }
+
+
+@router.put("/psi/cells")
+def save_psi_cells(
+    body: PsiCellsBody,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    if not body.cells:
+        raise AppError("empty", "저장할 셀이 없습니다.")
+    if len(body.cells) > 5000:
+        raise AppError("too_many", "한 번에 5000셀까지만 저장할 수 있습니다.")
+    saved = 0
+    projects: set[str] = set()
+    for cell in body.cells:
+        project = (cell.project or "").strip()
+        part_no = _clean_part_no(cell.part_no)
+        row_key = (cell.row_key or "").strip()
+        if not project:
+            raise AppError("invalid_cell", "프로젝트와 PART NO가 필요합니다.")
+        if row_key not in _input_keys(project):
+            raise AppError("invalid_row", f"수정할 수 없는 행입니다: {row_key}")
+        day = _parse_day(cell.day)
+        qty = float(cell.qty or 0)
+        exists = db.scalar(
+            select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no)
+        )
+        if exists is None:
+            raise AppError("not_found", f"등록되지 않은 자재입니다: {part_no}", 404)
+        row = db.scalar(
+            select(PsiEntry).where(
+                PsiEntry.project == project,
+                PsiEntry.part_no == part_no,
+                PsiEntry.row_key == row_key,
+                PsiEntry.day == day,
+            )
+        )
+        if row is None:
+            if qty == 0:
+                continue
+            db.add(PsiEntry(project=project, part_no=part_no, row_key=row_key, day=day, qty=qty))
+        else:
+            if qty == 0:
+                db.delete(row)
+            else:
+                row.qty = qty
+                row.updated_at = datetime.utcnow()
+        saved += 1
+        projects.add(project)
+    audit = add_audit(
+        db,
+        user=user,
+        action="수정",
+        target=",".join(sorted(projects))[:100] or "psi",
+        after=f"{saved}셀",
+        note="PSI관리",
+    )
+    db.commit()
+    db.refresh(audit)
+    return {"saved": saved, "audit": audit_public(audit)}
+
+
+@router.post("/psi/items")
+def upsert_psi_item(
+    body: PsiItemBody,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    project = (body.project or "").strip()
+    part_no = _clean_part_no(body.part_no)
+    if not project:
+        raise AppError("invalid_item", "프로젝트와 PART NO가 필요합니다.")
+    row = db.scalar(select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no))
+    created = False
+    if row is None:
+        row = PsiItem(project=project, part_no=part_no)
+        db.add(row)
+        created = True
+    row.vendor_name = (body.vendor_name or "").strip()[:100]
+    row.spec = (body.spec or "").strip()[:120]
+    row.opening_stock = float(body.opening_stock or 0)
+    row.sort_order = int(body.sort_order or 0)
+    row.note = (body.note or "").strip()[:200]
+    row.updated_at = datetime.utcnow()
+    # 품목 마스터에 있으면 빈 규격/업체 보완
+    if not row.spec or not row.vendor_name:
+        catalog = db.scalar(select(Item).where(Item.code == part_no))
+        if catalog is not None:
+            if not row.spec:
+                row.spec = (catalog.spec or catalog.name or "")[:120]
+    _replace_usages(db, project, part_no, body.usages)
+    audit = add_audit(
+        db,
+        user=user,
+        action="등록" if created else "수정",
+        target=part_no,
+        after=f"stock={row.opening_stock}",
+        note=f"PSI자재 {project}",
+    )
+    db.commit()
+    db.refresh(audit)
+    db.refresh(row)
+    mapped = _usages_by_part(db, project).get(part_no, {"good": [], "defect": []})
+    return {
+        "record": {
+            "id": row.id,
+            "project": row.project,
+            "part_no": row.part_no,
+            "vendor_name": row.vendor_name,
+            "spec": row.spec,
+            "opening_stock": float(row.opening_stock or 0),
+            "sort_order": int(row.sort_order or 0),
+            "note": row.note,
+            "good_usages": mapped.get("good") or [],
+            "defect_usages": mapped.get("defect") or [],
+        },
+        "audit": audit_public(audit),
+    }
+
+
+@router.post("/psi/seed-bev3")
+def seed_bev3_psi(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    """BEV3 PSI 정리 시트 자재·양품/불량(ST) 소요 매핑을 등록·갱신한다."""
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    project = "BEV3"
+    upserted = 0
+    for index, item in enumerate(BEV3_PSI_CATALOG):
+        part_no = _clean_part_no(str(item["part_no"]))
+        row = db.scalar(select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no))
+        if row is None:
+            row = PsiItem(project=project, part_no=part_no)
+            db.add(row)
+        row.vendor_name = str(item.get("vendor_name") or "")[:100]
+        row.spec = str(item.get("spec") or "")[:120]
+        row.sort_order = index + 1
+        row.updated_at = datetime.utcnow()
+        usages = [
+            PsiUsageBody(kind="good", ref_key=ref, qty_per=qty)
+            for ref, qty in item.get("good") or []
+        ] + [
+            PsiUsageBody(kind="defect", ref_key=ref, qty_per=qty)
+            for ref, qty in item.get("defect") or []
+        ]
+        _replace_usages(db, project, part_no, usages)
+        upserted += 1
+    audit = add_audit(
+        db,
+        user=user,
+        action="등록",
+        target="BEV3",
+        after=f"{upserted}자재",
+        note="PSI BEV3 시드(ST소요 매핑)",
+    )
+    db.commit()
+    db.refresh(audit)
+    return {"project": project, "items": upserted, "audit": audit_public(audit)}
+
+
+@router.delete("/psi/items")
+def delete_psi_item(
+    project: str = Query(...),
+    part_no: str = Query(...),
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    project_name = (project or "").strip()
+    code = _clean_part_no(part_no)
+    row = db.scalar(select(PsiItem).where(PsiItem.project == project_name, PsiItem.part_no == code))
+    if row is None:
+        raise AppError("not_found", "자재를 찾을 수 없습니다.", 404)
+    for entry in db.scalars(
+        select(PsiEntry).where(PsiEntry.project == project_name, PsiEntry.part_no == code)
+    ).all():
+        db.delete(entry)
+    for usage in db.scalars(
+        select(PsiItemUsage).where(PsiItemUsage.project == project_name, PsiItemUsage.part_no == code)
+    ).all():
+        db.delete(usage)
+    db.delete(row)
+    audit = add_audit(
+        db,
+        user=user,
+        action="삭제",
+        target=code,
+        after="",
+        note=f"PSI자재 {project_name}",
+    )
+    db.commit()
+    db.refresh(audit)
+    return {"deleted": True, "audit": audit_public(audit)}

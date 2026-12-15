@@ -38,6 +38,13 @@
     materialBoard: null,
     materialDirty: {},
     materialMetaDirty: {},
+    psiProject: "",
+    psiFrom: "",
+    psiTo: "",
+    psiBoard: null,
+    psiDirty: {},
+    psiMetaDirty: {},
+    psiPanel: "daily",
     smdProject: "",
     smdFrom: "",
     smdTo: "",
@@ -138,11 +145,17 @@
   }
 
   function normalizeOrdersView(view) {
-    return view === "materials" ? "materials" : "list";
+    if (view === "materials") return "materials";
+    if (view === "psi") return "psi";
+    return "list";
   }
 
   function isMaterialsView() {
     return state.module === "orders" && state.ordersView === "materials";
+  }
+
+  function isPsiView() {
+    return state.module === "orders" && state.ordersView === "psi";
   }
 
   function normalizeSmdView(view) {
@@ -198,7 +211,7 @@
     }
     if (state.module === "orders" && name === "orders") {
       const nextOrdersView = options.ordersView ? normalizeOrdersView(options.ordersView) : state.ordersView;
-      if (state.ordersView !== "materials" && nextOrdersView === "materials") discardOrderDrafts();
+      if (state.ordersView === "list" && (nextOrdersView === "materials" || nextOrdersView === "psi")) discardOrderDrafts();
     }
     if (state.module === "prices" && name !== "prices") {
       discardPriceDrafts();
@@ -221,7 +234,7 @@
     else if (options.ordersView) state.ordersView = normalizeOrdersView(options.ordersView);
     if (name !== "smd") state.smdView = "quality";
     else if (options.smdView) state.smdView = normalizeSmdView(options.smdView);
-    state.sortKey = name === "orders" && state.ordersView !== "materials" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : name === "sales" && state.salesView === "orders" ? "doc_no" : "code";
+    state.sortKey = name === "orders" && state.ordersView === "list" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : name === "sales" && state.salesView === "orders" ? "doc_no" : "code";
     state.sortDir = name === "prices" || name === "items" || name === "products" || name === "vendors" || name === "accounts" || name === "sales" || name === "smd" ? "asc" : "desc";
     if (!supplier && name === "prices" && pendingPriceRequests() > 0) {
       state.filters = { status: isBuyerApprover() ? "검토완료" : "승인대기" };
@@ -229,7 +242,7 @@
       state.filters = {};
     }
     syncNavTree();
-    $("crumb").textContent = isMaterialsView() ? "소재관리" : isSmdQualityView() ? "양품관리" : TITLES[name];
+    $("crumb").textContent = isMaterialsView() ? "소재관리" : isPsiView() ? "PSI 관리" : isSmdQualityView() ? "양품관리" : TITLES[name];
     renderCriteria();
     state.selectedId = firstId(filtered());
     if (name === "products" && state.productView === "bom") {
@@ -249,6 +262,14 @@
         if (names.length) state.materialProject = names[0];
       }
       loadMaterialBoard(false);
+    }
+    if (isPsiView()) {
+      ensurePsiRange();
+      if (!state.psiProject) {
+        const names = materialProjectNames();
+        if (names.length) state.psiProject = names[0];
+      }
+      loadPsiBoard(false);
     }
     if (isSmdQualityView()) {
       ensureSmdRange();
@@ -349,6 +370,44 @@
           "|",
           { label: "인쇄", enable: () => !!(state.materialBoard && (state.materialBoard.products || []).length), run: printCurrent }
         ];
+      }
+      if (isPsiView()) {
+        const dirty = Object.keys(state.psiDirty).length + Object.keys(state.psiMetaDirty).length;
+        const isBev3 = String(state.psiProject || "").toUpperCase() === "BEV3";
+        const cmds = [
+          { label: "조회", kind: "primary", run: () => loadPsiBoard(true) },
+          {
+            label: dirty ? "저장(" + dirty + ")" : "저장",
+            kind: dirty ? "primary" : "",
+            enable: () => dirty > 0,
+            run: savePsiBoard
+          },
+          "|",
+          { label: "자재추가", run: addPsiItem }
+        ];
+        if (isBev3) {
+          cmds.push({ label: "BEV3시드", run: seedBev3Psi });
+        }
+        cmds.push(
+          "|",
+          {
+            label: "이번주",
+            run: () => {
+              applyPsiWeekRange(0);
+              loadPsiBoard(true);
+            }
+          },
+          {
+            label: "다음2주",
+            run: () => {
+              applyPsiWeekRange(0, 13);
+              loadPsiBoard(true);
+            }
+          },
+          "|",
+          { label: "인쇄", enable: () => !!(state.psiBoard && (state.psiBoard.items || []).length), run: printCurrent }
+        );
+        return cmds;
       }
       const order = selectedOrder();
       return [
@@ -873,7 +932,8 @@
         el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다."),
         el("p", {}, "4. 제품은 회사((주)지에스테크·지엠에스이모빌리티(주))별 생산품이며 BOM 기준으로 씁니다."),
         el("p", {}, "5. 영업 탭에서 입고처·프로젝트·수주(EDI PDF)를 관리합니다. 수주는 PDF 불러오기로 스케줄 테이블을 등록합니다."),
-        el("p", {}, "6. SMD 양품관리는 프로젝트별 1차기입, BEV3만 2차기입을 지원합니다."),
+        el("p", {}, "6. SMD 양품관리: 일반 프로젝트는 SMD 단일 표, BEV3만 1차·2차기입입니다."),
+        el("p", {}, "7. 발주 > PSI 관리: 프로젝트별 부자재 소요·입고·재고를 기입합니다. BEV3는 양품/불량 소요를 분리합니다."),
         el("p", {}, "7. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
       );
     }
@@ -903,6 +963,8 @@
     if (productsNav) productsNav.hidden = true;
     const materialsNav = document.querySelector('[data-orders-view="materials"]');
     if (materialsNav) materialsNav.hidden = true;
+    const psiNav = document.querySelector('[data-orders-view="psi"]');
+    if (psiNav) psiNav.hidden = true;
     const smdNav = $("nav-smd");
     if (smdNav) smdNav.hidden = true;
     const loginTitle = document.querySelector("#login h1");
@@ -978,6 +1040,32 @@
           field("시작", fromInput),
           field("종료", toInput),
           field("검색", searchInput("q", "제품코드, 제품명, 설변계보"))
+        );
+      } else if (isPsiView()) {
+        ensurePsiRange();
+        const projectNames = materialProjectNames();
+        if (!state.psiProject && projectNames.length) state.psiProject = projectNames[0];
+        const projectSelect = select("psiProject", projectNames.length ? projectNames : [""], state.psiProject || "");
+        projectSelect.addEventListener("change", () => {
+          state.psiProject = projectSelect.value || "";
+          state.filters.psiProject = state.psiProject;
+          loadPsiBoard(true);
+        });
+        const fromInput = el("input", { type: "date", "data-filter": "psiFrom", value: state.psiFrom || "" });
+        const toInput = el("input", { type: "date", "data-filter": "psiTo", value: state.psiTo || "" });
+        fromInput.addEventListener("change", () => {
+          state.psiFrom = fromInput.value || "";
+          state.filters.psiFrom = state.psiFrom;
+        });
+        toInput.addEventListener("change", () => {
+          state.psiTo = toInput.value || "";
+          state.filters.psiTo = state.psiTo;
+        });
+        box.append(
+          field("프로젝트", projectSelect),
+          field("시작", fromInput),
+          field("종료", toInput),
+          field("검색", searchInput("q", "PART NO, 업체, 규격, 사용제품"))
         );
       } else {
         const fields = [
@@ -1086,7 +1174,7 @@
       paintTab();
       return;
     }
-    if (isSmdQualityView() || isMaterialsView() || (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare"))) {
+    if (isSmdQualityView() || isMaterialsView() || isPsiView() || (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare"))) {
       const list = pane("list-pane week-board-pane", listCaption(), "list-cap");
       list.style.flexBasis = "100%";
       root.append(list);
@@ -1144,7 +1232,8 @@
           meta.textContent = (board.project || "") + " · 2차기입 · 그룹 " + ((board.groups || []).length) + " · 일수 " + (board.days || []).length + (dirty ? " · 미저장 " + dirty : "");
         } else {
           const products = filteredSmdProducts(board);
-          meta.textContent = (board.project || "") + " · 1차기입 · 제품 " + products.length + " · 일수 " + (board.days || []).length + (dirty ? " · 미저장 " + dirty : "");
+          const stageLabel = board.has_stage2 ? "1차기입" : "SMD";
+          meta.textContent = (board.project || "") + " · " + stageLabel + " · 제품 " + products.length + " · 일수 " + (board.days || []).length + (dirty ? " · 미저장 " + dirty : "");
         }
       }
       host.onclick = null;
@@ -1167,6 +1256,62 @@
         meta.textContent = board
           ? (board.project || "") + " · 제품 " + products.length + " · 일수 " + (board.days || []).length + (dirty ? " · 미저장 " + dirty : "")
           : "소재관리";
+      }
+      host.onclick = null;
+      host.onkeydown = null;
+      paintTab();
+      return;
+    }
+    if (isPsiView()) {
+      const board = state.psiBoard;
+      const wrap = el("div", { class: "material-wrap" });
+      if (board && board.template === "bev3") {
+        const tabs = el("div", { class: "smd-stage-tabs" });
+        const tabDaily = el("button", {
+          type: "button",
+          class: "smd-stage-tab" + (state.psiPanel !== "st" ? " is-active" : "")
+        }, "일자 PSI");
+        const tabSt = el("button", {
+          type: "button",
+          class: "smd-stage-tab" + (state.psiPanel === "st" ? " is-active" : "")
+        }, "ST별 소요");
+        tabDaily.addEventListener("click", () => {
+          if (state.psiPanel === "daily") return;
+          state.psiPanel = "daily";
+          paintList();
+        });
+        tabSt.addEventListener("click", () => {
+          if (state.psiPanel === "st") return;
+          state.psiPanel = "st";
+          paintList();
+        });
+        tabs.append(tabDaily, tabSt);
+        wrap.append(tabs);
+      } else {
+        state.psiPanel = "daily";
+      }
+      if (board && board.st_mapping_note) {
+        wrap.append(el("div", { class: "psi-note" }, board.st_mapping_note));
+      }
+      if (!board) {
+        wrap.append(el("div", { class: "material-empty" }, "프로젝트를 선택하고 조회하세요. 자재추가 후 PART NO 단위로 기입합니다."));
+      } else if (board.template === "bev3" && state.psiPanel === "st") {
+        wrap.append(buildPsiStTables(board));
+      } else {
+        wrap.append(buildPsiBoardTable(board, filteredPsiItems(board)));
+      }
+      host.replaceChildren(wrap);
+      const meta = document.querySelector(".list-pane .cap-meta, .audit-pane .cap-meta");
+      if (meta) {
+        const items = board ? filteredPsiItems(board) : [];
+        const dirty = Object.keys(state.psiDirty).length + Object.keys(state.psiMetaDirty).length;
+        const tmpl = board && board.template === "bev3" ? "BEV3" : "일반";
+        if (!board) meta.textContent = "PSI 관리";
+        else if (state.psiPanel === "st") {
+          meta.textContent = (board.project || "") + " · ST별 소요 " + ((board.st_tables || []).length) + "공정";
+        } else {
+          meta.textContent = (board.project || "") + " · " + tmpl + " · 자재 " + items.length + " · 일수 " + (board.days || []).length + (dirty ? " · 미저장 " + dirty : "");
+        }
       }
       host.onclick = null;
       host.onkeydown = null;
@@ -1915,7 +2060,7 @@
   }
 
   function isDraftLocationSelected() {
-    if (isMaterialsView() || isSmdQualityView()) return false;
+    if (isMaterialsView() || isPsiView() || isSmdQualityView()) return false;
     if (state.module !== "sales" || state.salesView === "weeks" || state.salesView === "compare") return false;
     return !!(
       state.salesView === "orders" ? selectedSalesOrder()?.draft
@@ -3365,6 +3510,11 @@
         const board = state.materialBoard;
         if (!board) return [];
         return filteredMaterialProducts(board);
+      }
+      if (isPsiView()) {
+        const board = state.psiBoard;
+        if (!board) return [];
+        return filteredPsiItems(board);
       }
       return data.orders.filter((order) => {
         if (order.draft) return false;
@@ -5707,6 +5857,400 @@
       .catch((error) => toast(error.message || "소재 저장에 실패했습니다."));
   }
 
+  function ensurePsiRange() {
+    if (state.psiFrom && state.psiTo) return;
+    applyPsiWeekRange(0, 13);
+  }
+
+  function applyPsiWeekRange(weekOffset, spanDays) {
+    const start = mondayOf(today);
+    start.setDate(start.getDate() + (Number(weekOffset) || 0) * 7);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    end.setDate(end.getDate() + (spanDays == null ? 6 : Number(spanDays)));
+    state.psiFrom = formatIsoDate(start);
+    state.psiTo = formatIsoDate(end);
+  }
+
+  function psiDirtyKey(partNo, rowKey, day) {
+    return [state.psiProject || "", partNo || "", rowKey || "", day || ""].join("|");
+  }
+
+  function filteredPsiItems(board) {
+    const q = String((state.filters && state.filters.q) || "").trim().toLowerCase();
+    return (board.items || []).filter((row) => {
+      if (!q) return true;
+      const used = (row.products_used || []).map((p) => [p.product_code, p.product_name].join(" ")).join(" ");
+      return [row.part_no, row.vendor_name, row.spec, row.note, used].join(" ").toLowerCase().includes(q);
+    });
+  }
+
+  function psiCellQty(item, rowKey, day) {
+    const dirtyKey = psiDirtyKey(item.part_no, rowKey, day);
+    if (Object.prototype.hasOwnProperty.call(state.psiDirty, dirtyKey)) return state.psiDirty[dirtyKey];
+    const values = (item.values && item.values[rowKey]) || {};
+    return values[day] == null || values[day] === "" ? "" : values[day];
+  }
+
+  function psiRowTotal(item, rowKey, days) {
+    let sum = 0;
+    days.forEach((day) => {
+      const n = Number(psiCellQty(item, rowKey, day));
+      if (!Number.isNaN(n)) sum += n;
+    });
+    return sum;
+  }
+
+  function recalcPsiStock(item, days, template) {
+    if (!item.values) item.values = {};
+    const opening = Object.prototype.hasOwnProperty.call(state.psiMetaDirty, item.part_no)
+      ? Number(state.psiMetaDirty[item.part_no] || 0)
+      : Number(item.opening_stock || 0);
+    let running = opening;
+    const stock = {};
+    days.forEach((day) => {
+      const inbound = Number(psiCellQty(item, "inbound", day) || 0);
+      if (template === "bev3") {
+        const good = Number(psiCellQty(item, "good_use", day) || 0);
+        const defect = Number(psiCellQty(item, "defect_use", day) || 0);
+        running += inbound - good - defect;
+      } else {
+        const use = Number(psiCellQty(item, "use", day) || 0);
+        running += inbound - use;
+      }
+      stock[day] = running;
+    });
+    item.values.stock = stock;
+  }
+
+  function loadPsiBoard(announce) {
+    ensurePsiRange();
+    const project = state.psiProject || materialProjectNames()[0] || "";
+    state.psiProject = project;
+    if (!project) {
+      state.psiBoard = null;
+      state.psiDirty = {};
+      state.psiMetaDirty = {};
+      paintList();
+      renderCommand();
+      renderStatus();
+      if (announce) toast("제품정보에 프로젝트가 있는 제품이 없습니다.");
+      return;
+    }
+    const params = new URLSearchParams({
+      project: project,
+      from: state.psiFrom,
+      to: state.psiTo
+    });
+    fetch(apiBase() + "/psi/board?" + params.toString(), { headers: authHeaders(false) })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "PSI 보드를 불러오지 못했습니다.");
+        state.psiBoard = body;
+        state.psiDirty = {};
+        state.psiMetaDirty = {};
+        paintList();
+        renderCommand();
+        renderStatus();
+        if (announce) toast((body.project || project) + " · 자재 " + ((body.items || []).length) + "건");
+      })
+      .catch((error) => {
+        state.psiBoard = null;
+        paintList();
+        renderCommand();
+        toast(error.message || "PSI 보드를 불러오지 못했습니다.");
+      });
+  }
+
+  function savePsiBoard() {
+    const board = state.psiBoard;
+    if (!board) return;
+    const cells = Object.keys(state.psiDirty).map((key) => {
+      const parts = key.split("|");
+      return {
+        project: parts[0],
+        part_no: parts[1],
+        row_key: parts[2],
+        day: parts[3],
+        qty: Number(state.psiDirty[key] || 0)
+      };
+    });
+    const metas = Object.keys(state.psiMetaDirty).map((partNo) => {
+      const item = (board.items || []).find((row) => row.part_no === partNo) || {};
+      return {
+        project: board.project,
+        part_no: partNo,
+        vendor_name: item.vendor_name || "",
+        spec: item.spec || "",
+        opening_stock: Number(state.psiMetaDirty[partNo] || 0),
+        sort_order: item.sort_order || 0,
+        note: item.note || ""
+      };
+    });
+    if (!cells.length && !metas.length) {
+      toast("변경된 내용이 없습니다.");
+      return;
+    }
+    const tasks = [];
+    if (cells.length) {
+      tasks.push(
+        fetch(apiBase() + "/psi/cells", {
+          method: "PUT",
+          headers: authHeaders(true),
+          body: JSON.stringify({ cells: cells })
+        }).then(async (response) => {
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.message || "수량 저장에 실패했습니다.");
+          return body;
+        })
+      );
+    }
+    metas.forEach((meta) => {
+      tasks.push(
+        fetch(apiBase() + "/psi/items", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify(meta)
+        }).then(async (response) => {
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.message || "기초재고 저장에 실패했습니다.");
+          return body;
+        })
+      );
+    });
+    Promise.all(tasks)
+      .then(() => {
+        toast("PSI를 저장했습니다.");
+        loadPsiBoard(false);
+      })
+      .catch((error) => toast(error.message || "PSI 저장에 실패했습니다."));
+  }
+
+  function addPsiItem() {
+    const project = state.psiProject || materialProjectNames()[0] || "";
+    if (!project) {
+      toast("프로젝트를 먼저 선택하세요.");
+      return;
+    }
+    const partNo = window.prompt("PART NO를 입력하세요.");
+    if (partNo == null) return;
+    const code = String(partNo || "").trim();
+    if (!code) {
+      toast("PART NO가 필요합니다.");
+      return;
+    }
+    const vendor = window.prompt("업체명 (선택)") || "";
+    const spec = window.prompt("규격 (선택)") || "";
+    const openingRaw = window.prompt("기초재고 (숫자, 기본 0)", "0");
+    if (openingRaw == null) return;
+    fetch(apiBase() + "/psi/items", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        project: project,
+        part_no: code,
+        vendor_name: String(vendor).trim(),
+        spec: String(spec).trim(),
+        opening_stock: Number(openingRaw || 0) || 0
+      })
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "자재를 추가하지 못했습니다.");
+        toast("자재를 추가했습니다.");
+        loadPsiBoard(false);
+      })
+      .catch((error) => toast(error.message || "자재를 추가하지 못했습니다."));
+  }
+
+  function seedBev3Psi() {
+    if (!window.confirm("BEV3 PSI 정리 시트의 자재·양품/불량(ST) 소요 매핑을 등록·갱신할까요?")) return;
+    fetch(apiBase() + "/psi/seed-bev3", {
+      method: "POST",
+      headers: authHeaders(true)
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "BEV3 시드에 실패했습니다.");
+        toast("BEV3 자재 " + (body.items || 0) + "건 시드 완료");
+        state.psiProject = "BEV3";
+        loadPsiBoard(false);
+      })
+      .catch((error) => toast(error.message || "BEV3 시드에 실패했습니다."));
+  }
+
+  function formatPsiUsageList(rows) {
+    return (rows || [])
+      .map((row) => (row.ref_key || "") + (row.qty_per != null ? "×" + row.qty_per : ""))
+      .filter(Boolean)
+      .join(", ");
+  }
+
+  function buildPsiStTables(board) {
+    const stTables = board.st_tables || [];
+    const goodTables = board.good_tables || [];
+    if (!stTables.length && !goodTables.length) {
+      return el("div", { class: "material-empty" }, "ST 소요 매핑이 없습니다. [BEV3시드]로 엑셀 수식 기준 매핑을 등록하세요.");
+    }
+    const root = el("div", { class: "psi-st-root" });
+    if (stTables.length) {
+      root.append(el("h3", { class: "psi-st-heading" }, "공정(ST)별 불량 소요 자재"));
+      const grid = el("div", { class: "psi-st-grid" });
+      stTables.forEach((table) => {
+        const card = el("div", { class: "psi-st-card" });
+        card.append(el("div", { class: "psi-st-title" }, table.label || table.st_key || ""));
+        const tbl = el("table", { class: "grid psi-st-table" });
+        const thead = el("thead");
+        const head = el("tr");
+        head.append(el("th", {}, "PART NO"), el("th", {}, "업체"), el("th", {}, "규격"), el("th", {}, "소요"));
+        thead.append(head);
+        tbl.append(thead);
+        const tbody = el("tbody");
+        (table.materials || []).forEach((mat) => {
+          const tr = el("tr");
+          tr.append(
+            el("td", {}, mat.part_no || ""),
+            el("td", {}, mat.vendor_name || ""),
+            el("td", {}, mat.spec || ""),
+            el("td", { class: "material-total" }, mat.qty_per == null ? "" : String(mat.qty_per))
+          );
+          tbody.append(tr);
+        });
+        tbl.append(tbody);
+        card.append(tbl);
+        grid.append(card);
+      });
+      root.append(grid);
+    }
+    if (goodTables.length) {
+      root.append(el("h3", { class: "psi-st-heading" }, "양품 제품군별 소요 자재"));
+      const grid = el("div", { class: "psi-st-grid" });
+      goodTables.forEach((table) => {
+        const card = el("div", { class: "psi-st-card" });
+        card.append(el("div", { class: "psi-st-title" }, table.label || table.product || ""));
+        const tbl = el("table", { class: "grid psi-st-table" });
+        const thead = el("thead");
+        const head = el("tr");
+        head.append(el("th", {}, "PART NO"), el("th", {}, "업체"), el("th", {}, "규격"), el("th", {}, "소요"));
+        thead.append(head);
+        tbl.append(thead);
+        const tbody = el("tbody");
+        (table.materials || []).forEach((mat) => {
+          const tr = el("tr");
+          tr.append(
+            el("td", {}, mat.part_no || ""),
+            el("td", {}, mat.vendor_name || ""),
+            el("td", {}, mat.spec || ""),
+            el("td", { class: "material-total" }, mat.qty_per == null ? "" : String(mat.qty_per))
+          );
+          tbody.append(tr);
+        });
+        tbl.append(tbody);
+        card.append(tbl);
+        grid.append(card);
+      });
+      root.append(grid);
+    }
+    return root;
+  }
+
+  function buildPsiBoardTable(board, items) {
+    const days = board.days || [];
+    const rows = board.rows || [];
+    const template = board.template || "general";
+    if (!items.length) {
+      return el("div", { class: "material-empty" }, "등록된 PSI 자재가 없습니다. [자재추가]로 PART NO를 등록하세요.");
+    }
+    const table = el("table", { class: "grid material-board" });
+    const thead = el("thead");
+    const head = el("tr");
+    head.append(
+      el("th", { class: "material-sticky" }, "자재"),
+      el("th", { class: "material-sticky-2" }, "항목"),
+      el("th", {}, "합계")
+    );
+    days.forEach((day) => {
+      head.append(el("th", {}, String(day).slice(5).replace("-", "/")));
+    });
+    thead.append(head);
+    table.append(thead);
+    const tbody = el("tbody");
+    items.forEach((item) => {
+      recalcPsiStock(item, days, template);
+      const used = (item.products_used || [])
+        .map((p) => (p.product_code || "") + (p.qty_per ? "×" + p.qty_per : ""))
+        .join(", ");
+      const goodMap = formatPsiUsageList(item.good_usages);
+      const defectMap = formatPsiUsageList(item.defect_usages);
+      rows.forEach((rowDef, rowIndex) => {
+        const tr = el("tr", { class: rowDef.input ? "" : "material-calc" });
+        if (rowIndex === 0) {
+          const cell = el("td", {
+            class: "material-sticky material-product",
+            rowspan: String(rows.length)
+          });
+          const openingValue = Object.prototype.hasOwnProperty.call(state.psiMetaDirty, item.part_no)
+            ? state.psiMetaDirty[item.part_no]
+            : (item.opening_stock || 0);
+          const openingInput = el("input", {
+            class: "material-pack",
+            type: "number",
+            step: "1",
+            value: openingValue === "" || openingValue == null ? "" : String(openingValue)
+          });
+          openingInput.addEventListener("input", () => {
+            state.psiMetaDirty[item.part_no] = openingInput.value === "" ? 0 : Number(openingInput.value || 0);
+            openingInput.classList.add("is-dirty");
+            recalcPsiStock(item, days, template);
+            renderCommand();
+            renderStatus();
+          });
+          cell.append(
+            el("div", {}, item.part_no || ""),
+            el("div", {}, item.vendor_name || ""),
+            el("div", {}, item.spec || ""),
+            goodMap ? el("div", { style: "font-weight:500;color:#5a6f82;font-size:11px;" }, "양품 " + goodMap) : null,
+            defectMap ? el("div", { style: "font-weight:500;color:#8a4b2a;font-size:11px;" }, "불량ST " + defectMap) : null,
+            used && !goodMap ? el("div", { style: "font-weight:500;color:#5a6f82;font-size:11px;" }, "사용제품 " + used) : null,
+            el("div", { style: "margin-top:4px;font-weight:500;" }, "기초재고 "),
+            openingInput
+          );
+          tr.append(cell);
+        }
+        tr.append(el("td", { class: "material-sticky-2" }, rowDef.label || rowDef.key));
+        const total = rowDef.key === "stock" ? "" : psiRowTotal(item, rowDef.key, days);
+        tr.append(el("td", { class: "material-total" }, total ? String(total) : ""));
+        days.forEach((day) => {
+          const td = el("td", { class: "material-day" });
+          const qty = psiCellQty(item, rowDef.key, day);
+          if (rowDef.input) {
+            const input = el("input", {
+              type: "number",
+              step: "1",
+              value: qty === "" || qty == null ? "" : String(qty)
+            });
+            const dirtyKey = psiDirtyKey(item.part_no, rowDef.key, day);
+            if (Object.prototype.hasOwnProperty.call(state.psiDirty, dirtyKey)) input.classList.add("is-dirty");
+            input.addEventListener("input", () => {
+              const next = input.value === "" ? 0 : Number(input.value || 0);
+              state.psiDirty[dirtyKey] = Number.isNaN(next) ? 0 : next;
+              input.classList.add("is-dirty");
+              recalcPsiStock(item, days, template);
+              renderCommand();
+              renderStatus();
+            });
+            td.append(input);
+          } else {
+            td.textContent = qty === "" || qty == null ? "" : String(qty);
+          }
+          tr.append(td);
+        });
+        tbody.append(tr);
+      });
+    });
+    table.append(tbody);
+    return table;
+  }
+
   function buildMaterialBoardTable(board, products) {
     const days = board.days || [];
     const rows = board.rows || [];
@@ -5894,7 +6438,8 @@
         renderStatus();
         if (announce) {
           if (Number(body.stage) === 2) toast((body.project || project) + " · 2차기입");
-          else toast((body.project || project) + " · 1차기입 · 제품 " + ((body.products || []).length) + "건");
+          else if (body.has_stage2) toast((body.project || project) + " · 1차기입 · 제품 " + ((body.products || []).length) + "건");
+          else toast((body.project || project) + " · SMD · 제품 " + ((body.products || []).length) + "건");
         }
       })
       .catch((error) => {
@@ -6063,6 +6608,7 @@
       return "입고처";
     }
     if (isMaterialsView()) return "프로젝트별 소재 입출고";
+    if (isPsiView()) return "프로젝트별 PSI";
     if (isSmdQualityView()) return "SMD 양품관리";
     return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정", smd: "SMD" }[state.module];
   }
@@ -6076,6 +6622,7 @@
       return "입고처 정보";
     }
     if (isMaterialsView()) return "소재관리";
+    if (isPsiView()) return "PSI 관리";
     if (isSmdQualityView()) return "양품관리";
     return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보", smd: "SMD" }[state.module];
   }

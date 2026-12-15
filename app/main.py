@@ -12,6 +12,7 @@ from app.routers.buyers import router as buyers_router
 from app.routers.health import router as health_router
 from app.routers.materials import router as materials_router
 from app.routers.products import router as products_router
+from app.routers.psi import router as psi_router
 from app.routers.sales import router as sales_router
 from app.routers.smd import router as smd_router
 from app.routers.suppliers import router as suppliers_router
@@ -37,6 +38,7 @@ app.include_router(trade_router)
 app.include_router(products_router)
 app.include_router(sales_router)
 app.include_router(materials_router)
+app.include_router(psi_router)
 app.include_router(smd_router)
 app.mount(
     "/",
