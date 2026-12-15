@@ -44,6 +44,7 @@
     psiBoard: null,
     psiDirty: {},
     psiMetaDirty: {},
+    psiSelectedPart: "",
     psiPanel: "daily",
     smdProject: "",
     smdFrom: "",
@@ -386,8 +387,8 @@
           {
             label: "삭제",
             kind: "danger",
-            enable: () => !!(state.psiBoard && (state.psiBoard.items || []).length),
-            run: deletePsiItemPrompt
+            enable: () => !!(state.psiSelectedPart && state.psiBoard && (state.psiBoard.items || []).some((row) => row.part_no === state.psiSelectedPart)),
+            run: deleteSelectedPsiItem
           },
           "|",
           {
@@ -5953,6 +5954,7 @@
       state.psiBoard = null;
       state.psiDirty = {};
       state.psiMetaDirty = {};
+      state.psiSelectedPart = "";
       paintList();
       renderCommand();
       renderStatus();
@@ -5971,6 +5973,8 @@
         state.psiBoard = body;
         state.psiDirty = {};
         state.psiMetaDirty = {};
+        const parts = new Set((body.items || []).map((row) => row.part_no));
+        if (!parts.has(state.psiSelectedPart)) state.psiSelectedPart = "";
         paintList();
         renderCommand();
         renderStatus();
@@ -5978,6 +5982,7 @@
       })
       .catch((error) => {
         state.psiBoard = null;
+        state.psiSelectedPart = "";
         paintList();
         renderCommand();
         toast(error.message || "PSI 보드를 불러오지 못했습니다.");
@@ -6212,6 +6217,19 @@
     if (search) search.focus();
   }
 
+  function selectPsiPart(partNo) {
+    const code = String(partNo || "").trim();
+    if (state.psiSelectedPart === code) return;
+    state.psiSelectedPart = code;
+    document.querySelectorAll(".material-board tr[data-part]").forEach((tr) => {
+      const on = tr.dataset.part === code;
+      tr.classList.toggle("is-selected", on);
+      tr.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    renderCommand();
+    renderStatus();
+  }
+
   function deletePsiItem(partNo) {
     const project = state.psiProject || "";
     const code = String(partNo || "").trim();
@@ -6219,7 +6237,7 @@
       toast("프로젝트와 PART NO가 필요합니다.");
       return;
     }
-    if (!window.confirm(code + " 부자재를 PSI에서 삭제할까요?\n(일자 수량도 삭제되며, BOM 불러오기 때 다시 추가되지 않습니다)")) return;
+    if (!window.confirm(code + " 부자재를 PSI에서 삭제할까요?\n(일자 수량도 함께 삭제됩니다)")) return;
     const params = new URLSearchParams({ project: project, part_no: code });
     fetch(apiBase() + "/psi/items?" + params.toString(), {
       method: "DELETE",
@@ -6232,22 +6250,19 @@
           if (key.indexOf("|" + code + "|") >= 0) delete state.psiDirty[key];
         });
         delete state.psiMetaDirty[code];
+        if (state.psiSelectedPart === code) state.psiSelectedPart = "";
         toast(code + " 부자재를 삭제했습니다.");
         loadPsiBoard(false);
       })
       .catch((error) => toast(error.message || "부자재를 삭제하지 못했습니다."));
   }
 
-  function deletePsiItemPrompt() {
-    const items = (state.psiBoard && state.psiBoard.items) || [];
-    if (!items.length) {
-      toast("삭제할 부자재가 없습니다.");
+  function deleteSelectedPsiItem() {
+    if (!state.psiSelectedPart) {
+      toast("삭제할 자재를 선택하세요.");
       return;
     }
-    const hint = items.slice(0, 8).map((row) => row.part_no).join(", ") + (items.length > 8 ? " …" : "");
-    const partNo = window.prompt("삭제할 PART NO를 입력하세요.\n등록: " + hint);
-    if (partNo == null) return;
-    deletePsiItem(partNo);
+    deletePsiItem(state.psiSelectedPart);
   }
 
   function buildPsiStTables(board) {
@@ -6345,8 +6360,14 @@
     const tbody = el("tbody");
     items.forEach((item) => {
       recalcPsiStock(item, days, template);
+      const selected = item.part_no === state.psiSelectedPart;
       rows.forEach((rowDef, rowIndex) => {
-        const tr = el("tr", { class: rowDef.input ? "" : "material-calc" });
+        const tr = el("tr", {
+          class: (rowDef.input ? "" : "material-calc") + (selected ? " is-selected" : ""),
+          "data-part": item.part_no || "",
+          "aria-selected": selected ? "true" : "false"
+        });
+        tr.addEventListener("click", () => selectPsiPart(item.part_no));
         if (rowIndex === 0) {
           const cell = el("td", {
             class: "material-sticky material-product",
@@ -6396,23 +6417,12 @@
             renderCommand();
             renderStatus();
           });
-          const removeBtn = el("button", {
-            type: "button",
-            class: "link-btn",
-            style: "margin-top:6px;color:#a33;"
-          }, "삭제");
-          removeBtn.addEventListener("click", (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            deletePsiItem(item.part_no);
-          });
           cell.append(
             el("div", { style: "font-weight:600;" }, item.part_no || ""),
             vendorInput,
             specInput,
             el("div", { style: "margin-top:4px;font-weight:500;" }, "기초재고 "),
-            openingInput,
-            el("div", {}, removeBtn)
+            openingInput
           );
           tr.append(cell);
         }

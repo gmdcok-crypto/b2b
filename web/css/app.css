@@ -853,10 +853,35 @@ html.boot .app { visibility: hidden; }
   font-weight: 700;
   color: #12324d;
   vertical-align: middle;
+  cursor: pointer;
 }
 .grid.material-board tr.material-calc td {
   background: #f7fafc;
   color: #3a5164;
+}
+.grid.material-board tr[data-part] {
+  cursor: pointer;
+}
+.grid.material-board tr.is-selected td,
+.grid.material-board tr.is-selected td.material-product,
+.grid.material-board tr.is-selected td.material-sticky-2,
+.grid.material-board tr.is-selected td.material-total {
+  background: #1f4e79;
+  color: #fff;
+  box-shadow: none;
+}
+.grid.material-board tr.is-selected td.material-day input {
+  color: #fff;
+}
+.grid.material-board tr.is-selected td.material-day input:focus {
+  color: #12324d;
+}
+.grid.material-board tr.is-selected td.material-day input.is-dirty {
+  color: #12324d;
+}
+.grid.material-board tr.is-selected .material-pack {
+  background: #fff;
+  color: #12324d;
 }
 .grid.material-board td.material-day {
   min-width: 72px;
