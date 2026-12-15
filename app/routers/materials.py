@@ -308,6 +308,81 @@ def sync_ship_qty_from_edi(
     return changed
 
 
+def _iter_mondays(start: date, end: date):
+    """start~end 구간의 월요일."""
+    if end < start:
+        return
+    cur = start - timedelta(days=start.weekday())
+    if cur < start:
+        cur += timedelta(days=7)
+    while cur <= end:
+        yield cur
+        cur += timedelta(days=7)
+
+
+def sync_assembly_plan_from_ship(
+    db: Session,
+    project: str,
+    start: date,
+    end: date,
+    tips: list[Product],
+) -> int:
+    """출하일 기준 직전 5일에 출하수량÷5를 조립계획(발주)으로 배분한다.
+
+    EDI 출하(주차 월요일) 구간의 월·직전 5일만 자동 관리하고,
+    그 밖 날짜의 수동 조립계획은 유지한다.
+    """
+    project_name = (project or "").strip()
+    tip_codes = [tip.code for tip in tips if tip.code]
+    if not project_name or not tip_codes:
+        return 0
+
+    # 보드 끝 근처 조립계획을 위해 출하일을 end+5까지 본다.
+    ship_start = start
+    ship_end = end + timedelta(days=5)
+    ships = db.scalars(
+        select(MaterialEntry).where(
+            MaterialEntry.project == project_name,
+            MaterialEntry.product_code.in_(tip_codes),
+            MaterialEntry.row_key == "ship_qty",
+            MaterialEntry.day >= ship_start,
+            MaterialEntry.day <= ship_end,
+        )
+    ).all()
+
+    desired: dict[tuple[str, str], float] = {}
+    for ship in ships:
+        qty = float(ship.qty or 0)
+        if qty == 0:
+            continue
+        part = qty / 5.0
+        for offset in range(1, 6):
+            day = ship.day - timedelta(days=offset)
+            key = (ship.product_code, day.isoformat())
+            desired[key] = float(desired.get(key) or 0) + part
+
+    # 출하 가능 월요일의 직전 5일 = 자동 배분 관리 구간
+    managed: set[tuple[str, str]] = set(desired.keys())
+    for tip_code in tip_codes:
+        for monday in _iter_mondays(ship_start, ship_end):
+            for offset in range(1, 6):
+                managed.add((tip_code, (monday - timedelta(days=offset)).isoformat()))
+
+    changed = 0
+    for tip_code, day_key in managed:
+        qty = float(desired.get((tip_code, day_key)) or 0)
+        if _upsert_material_entry(
+            db,
+            project=project_name,
+            product_code=tip_code,
+            row_key="assembly_plan",
+            day=date.fromisoformat(day_key),
+            qty=qty,
+        ):
+            changed += 1
+    return changed
+
+
 @router.get("/materials/projects")
 def list_material_projects(
     authorization: str | None = Header(default=None),
@@ -348,8 +423,11 @@ def material_board(
     day_keys = [day.isoformat() for day in days]
     tips = tip_products_for_project(db, project_name)
     # 영업 주차별 수주 → 출하수량(해당 주 월요일)
-    edi_synced = sync_ship_qty_from_edi(db, project_name, start, end, tips)
-    if edi_synced:
+    # end+5: 보드 끝 날짜의 조립계획 배분에 필요한 이후 출하분까지 맞춤
+    ship_sync_end = end + timedelta(days=5)
+    edi_synced = sync_ship_qty_from_edi(db, project_name, start, ship_sync_end, tips)
+    plan_synced = sync_assembly_plan_from_ship(db, project_name, start, end, tips)
+    if edi_synced or plan_synced:
         db.commit()
     metas = {
         row.product_code: row
@@ -396,6 +474,7 @@ def material_board(
         "products": products_out,
         "edi_linked": True,
         "edi_synced_cells": edi_synced,
+        "assembly_plan_synced_cells": plan_synced,
     }
 
 
