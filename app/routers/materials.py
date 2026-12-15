@@ -151,8 +151,17 @@ def _calc_vendor_stock(values: dict[str, dict[str, float]], days: list[str]) -> 
     return result
 
 
+def _assembly_qty_per_day(ship_qty: float) -> float:
+    """출하÷5 후 소수점 이하 반올림(균등 배분 1일분)."""
+    qty = float(ship_qty or 0)
+    if qty <= 0:
+        return 0.0
+    # 엑셀 ROUND와 같이 0.5는 올림
+    return float(int(qty / 5.0 + 0.5))
+
+
 def _calc_assembly_plan_from_sales(values: dict[str, dict[str, float]], days: list[str]) -> dict[str, float]:
-    """영업팀 출하일 D의 수량을 D-5…D-1에 각각 ÷5 배분."""
+    """영업팀 출하일 D → D-5…D-1에 (출하÷5) 반올림값을 균등 배분."""
     ships = values.get("sales_ship") or {}
     result: dict[str, float] = {}
     for day_key in days:
@@ -160,7 +169,7 @@ def _calc_assembly_plan_from_sales(values: dict[str, dict[str, float]], days: li
         total = 0.0
         for offset in range(1, 6):
             ship_key = (day + timedelta(days=offset)).isoformat()
-            total += float(ships.get(ship_key) or 0) / 5.0
+            total += _assembly_qty_per_day(float(ships.get(ship_key) or 0))
         if total:
             result[day_key] = total
     return result
@@ -363,7 +372,7 @@ def sync_assembly_plan_from_ship(
     tips: list[Product],
     sales_by_tip: dict[str, dict[str, float]] | None = None,
 ) -> int:
-    """영업팀 출하일 기준 직전 5일에 출하÷5를 조립계획(발주)으로 배분·저장한다."""
+    """영업팀 출하 직전 5일에 (출하÷5) 반올림값을 조립계획(발주)으로 균등 배분·저장한다."""
     project_name = (project or "").strip()
     tip_codes = [tip.code for tip in tips if tip.code]
     if not project_name or not tip_codes:
@@ -388,11 +397,10 @@ def sync_assembly_plan_from_ship(
     desired: dict[tuple[str, str], float] = {}
     for tip_code, day_map in sales_by_tip.items():
         for day_key, qty in day_map.items():
-            qty = float(qty or 0)
-            if qty == 0:
+            part = _assembly_qty_per_day(float(qty or 0))
+            if part == 0:
                 continue
             ship_day = date.fromisoformat(day_key)
-            part = qty / 5.0
             for offset in range(1, 6):
                 plan_day = ship_day - timedelta(days=offset)
                 key = (tip_code, plan_day.isoformat())
