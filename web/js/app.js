@@ -6386,30 +6386,32 @@
             ? state.psiMetaDirty[item.part_no]
             : (item.opening_stock || 0);
           const vendorInput = el("input", {
-            class: "material-pack",
+            class: "psi-meta-input",
             type: "text",
             value: item.vendor_name || "",
             placeholder: "업체",
-            style: "width:100%;margin-top:2px;"
+            title: item.vendor_name || "업체"
           });
           vendorInput.addEventListener("input", () => {
             item.vendor_name = vendorInput.value;
             markPsiMetaDirty(item);
             vendorInput.classList.add("is-dirty");
+            vendorInput.title = vendorInput.value || "업체";
             renderCommand();
             renderStatus();
           });
           const specInput = el("input", {
-            class: "material-pack",
+            class: "psi-meta-input",
             type: "text",
             value: item.spec || "",
-            placeholder: "규격",
-            style: "width:100%;margin-top:2px;"
+            placeholder: "자재명/규격",
+            title: item.spec || "자재명/규격"
           });
           specInput.addEventListener("input", () => {
             item.spec = specInput.value;
             markPsiMetaDirty(item);
             specInput.classList.add("is-dirty");
+            specInput.title = specInput.value || "자재명/규격";
             renderCommand();
             renderStatus();
           });
@@ -6427,7 +6429,7 @@
             renderStatus();
           });
           cell.append(
-            el("div", { style: "font-weight:600;" }, item.part_no || ""),
+            el("div", { class: "psi-part-no" }, item.part_no || ""),
             vendorInput,
             specInput,
             el("div", { style: "margin-top:4px;font-weight:500;" }, "기초재고 "),

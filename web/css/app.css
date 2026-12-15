@@ -831,17 +831,22 @@ html.boot .app { visibility: hidden; }
   left: 0;
   z-index: 2;
   background: #f3f7fa;
-  min-width: 150px;
-  max-width: 180px;
+  min-width: 240px;
+  max-width: 280px;
+  width: 240px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
 }
 .grid.material-board th.material-sticky-2,
 .grid.material-board td.material-sticky-2 {
   position: sticky;
-  left: 150px;
+  left: 240px;
   z-index: 2;
   background: #eef3f7;
-  min-width: 160px;
-  max-width: 200px;
+  min-width: 120px;
+  max-width: 160px;
 }
 .grid.material-board thead th.material-sticky,
 .grid.material-board thead th.material-sticky-2 {
@@ -852,8 +857,31 @@ html.boot .app { visibility: hidden; }
   background: #e8eef4;
   font-weight: 700;
   color: #12324d;
-  vertical-align: middle;
+  vertical-align: top;
   cursor: pointer;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.35;
+}
+.grid.material-board td.material-product .psi-part-no {
+  font-weight: 700;
+  word-break: break-all;
+}
+.grid.material-board td.material-product .psi-meta-input {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  height: 24px;
+  margin-top: 4px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  background: #fff;
 }
 .grid.material-board tr.material-calc td {
   background: #f7fafc;
@@ -879,9 +907,14 @@ html.boot .app { visibility: hidden; }
 .grid.material-board tr.is-selected td.material-day input.is-dirty {
   color: #12324d;
 }
-.grid.material-board tr.is-selected .material-pack {
+.grid.material-board tr.is-selected .material-pack,
+.grid.material-board tr.is-selected .psi-meta-input {
   background: #fff;
   color: #12324d;
+}
+.grid.material-board .psi-meta-input.is-dirty {
+  background: #fff8e6;
+  border-color: #e0b44f;
 }
 .grid.material-board td.material-day {
   min-width: 72px;
