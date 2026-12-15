@@ -1,7 +1,8 @@
 """구매사 로그인 계정.
 
 관리자(admin), 담당(buyer), 승인자(approver)를 나눈다.
-조직 그룹(영업/회계/생산/SMD/구매)으로 소속을 관리한다.
+조직 그룹(ADMIN/영업/회계/생산/SMD/구매)으로 소속을 관리한다.
+ADMIN은 포털 전체 관리 그룹이다.
 비밀번호는 해시로만 저장한다. 최초 계정은 환경 변수로 시드한다.
 """
 
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
 BUYER_ROLES = ("admin", "buyer", "approver")
-BUYER_GROUPS = ("영업", "회계", "생산", "SMD", "구매")
+BUYER_GROUPS = ("ADMIN", "영업", "회계", "생산", "SMD", "구매")
 
 
 class BuyerAccount(Base):
@@ -21,7 +22,7 @@ class BuyerAccount(Base):
     __table_args__ = (
         CheckConstraint("role IN ('admin', 'buyer', 'approver')", name="ck_buyer_accounts_role"),
         CheckConstraint(
-            "dept_group IN ('영업', '회계', '생산', 'SMD', '구매')",
+            "dept_group IN ('ADMIN', '영업', '회계', '생산', 'SMD', '구매')",
             name="ck_buyer_accounts_dept_group",
         ),
         CheckConstraint("use_status IN ('사용', '중지')", name="ck_buyer_accounts_use_status"),
