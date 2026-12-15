@@ -29,6 +29,7 @@
     filters: {},
     productView: "info",
     salesView: "locations",
+    ordersView: "list",
     compareOnlyDiff: false,
     materialProject: "",
     materialFrom: "",
@@ -60,6 +61,7 @@
         }
         if (moduleName === "sales") openModule("sales", { salesView: state.module === "sales" ? state.salesView : "locations" });
         else if (moduleName === "products") openModule("products", { productView: state.module === "products" ? state.productView : "info" });
+        else if (moduleName === "orders") openModule("orders", { ordersView: state.module === "orders" ? state.ordersView : "list" });
         else openModule(moduleName);
         return;
       }
@@ -69,6 +71,10 @@
       }
       if (button.dataset.productView) {
         openModule("products", { productView: button.dataset.productView });
+        return;
+      }
+      if (button.dataset.ordersView) {
+        openModule("orders", { ordersView: button.dataset.ordersView });
         return;
       }
       openModule(moduleName);
@@ -114,10 +120,17 @@
     if (view === "orders") return "orders";
     if (view === "projects") return "projects";
     if (view === "revisions") return "revisions";
-    if (view === "materials") return "materials";
     if (view === "weeks") return "weeks";
     if (view === "compare") return "compare";
     return "locations";
+  }
+
+  function normalizeOrdersView(view) {
+    return view === "materials" ? "materials" : "list";
+  }
+
+  function isMaterialsView() {
+    return state.module === "orders" && state.ordersView === "materials";
   }
 
   function setTreeOpen(treeKey, open) {
@@ -137,6 +150,8 @@
         active = state.module === "sales" && state.salesView === button.dataset.salesView;
       } else if (button.dataset.productView) {
         active = state.module === "products" && state.productView === button.dataset.productView;
+      } else if (button.dataset.ordersView) {
+        active = state.module === "orders" && state.ordersView === button.dataset.ordersView;
       } else if (button.classList.contains("nav-parent")) {
         active = button.dataset.module === state.module;
       } else {
@@ -146,6 +161,7 @@
     });
     setTreeOpen("sales", state.module === "sales");
     setTreeOpen("products", state.module === "products");
+    setTreeOpen("orders", state.module === "orders");
   }
 
   function openModule(name, options) {
@@ -156,6 +172,10 @@
     }
     if (state.module === "orders" && name !== "orders") {
       discardOrderDrafts();
+    }
+    if (state.module === "orders" && name === "orders") {
+      const nextOrdersView = options.ordersView ? normalizeOrdersView(options.ordersView) : state.ordersView;
+      if (state.ordersView !== "materials" && nextOrdersView === "materials") discardOrderDrafts();
     }
     if (state.module === "prices" && name !== "prices") {
       discardPriceDrafts();
@@ -174,7 +194,9 @@
     else if (options.salesView) {
       state.salesView = normalizeSalesView(options.salesView);
     }
-    state.sortKey = name === "orders" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : name === "sales" && state.salesView === "orders" ? "doc_no" : "code";
+    if (name !== "orders") state.ordersView = "list";
+    else if (options.ordersView) state.ordersView = normalizeOrdersView(options.ordersView);
+    state.sortKey = name === "orders" && state.ordersView !== "materials" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : name === "sales" && state.salesView === "orders" ? "doc_no" : "code";
     state.sortDir = name === "prices" || name === "items" || name === "products" || name === "vendors" || name === "accounts" || name === "sales" ? "asc" : "desc";
     if (!supplier && name === "prices" && pendingPriceRequests() > 0) {
       state.filters = { status: isBuyerApprover() ? "검토완료" : "승인대기" };
@@ -182,7 +204,7 @@
       state.filters = {};
     }
     syncNavTree();
-    $("crumb").textContent = TITLES[name];
+    $("crumb").textContent = isMaterialsView() ? "소재관리" : TITLES[name];
     renderCriteria();
     state.selectedId = firstId(filtered());
     if (name === "products" && state.productView === "bom") {
@@ -195,7 +217,7 @@
     renderCommand();
     renderWorkspace();
     renderStatus();
-    if (name === "sales" && state.salesView === "materials") {
+    if (isMaterialsView()) {
       ensureMaterialRange();
       if (!state.materialProject) {
         const names = materialProjectNames();
@@ -233,6 +255,35 @@
   function commands() {
     if (supplier) return supplierCommands();
     if (state.module === "orders") {
+      if (isMaterialsView()) {
+        const dirty = Object.keys(state.materialDirty).length + Object.keys(state.materialMetaDirty).length;
+        return [
+          { label: "조회", kind: "primary", run: () => loadMaterialBoard(true) },
+          {
+            label: dirty ? "저장(" + dirty + ")" : "저장",
+            kind: dirty ? "primary" : "",
+            enable: () => dirty > 0,
+            run: saveMaterialBoard
+          },
+          "|",
+          {
+            label: "이번주",
+            run: () => {
+              applyMaterialWeekRange(0);
+              loadMaterialBoard(true);
+            }
+          },
+          {
+            label: "다음2주",
+            run: () => {
+              applyMaterialWeekRange(0, 13);
+              loadMaterialBoard(true);
+            }
+          },
+          "|",
+          { label: "인쇄", enable: () => !!(state.materialBoard && (state.materialBoard.products || []).length), run: printCurrent }
+        ];
+      }
       const order = selectedOrder();
       return [
         { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
@@ -391,8 +442,7 @@
       const onOrders = state.salesView === "orders";
       const onWeeks = state.salesView === "weeks";
       const onCompare = state.salesView === "compare";
-      const onMaterials = state.salesView === "materials";
-      const record = onWeeks || onCompare || onMaterials
+      const record = onWeeks || onCompare
         ? null
         : onOrders
           ? selectedSalesOrder()
@@ -402,35 +452,6 @@
               ? selectedRevision()
               : selectedLocation();
       const inUse = !record || record.use !== "중지";
-      if (onMaterials) {
-        const dirty = Object.keys(state.materialDirty).length + Object.keys(state.materialMetaDirty).length;
-        return [
-          { label: "조회", kind: "primary", run: () => loadMaterialBoard(true) },
-          {
-            label: dirty ? "저장(" + dirty + ")" : "저장",
-            kind: dirty ? "primary" : "",
-            enable: () => dirty > 0,
-            run: saveMaterialBoard
-          },
-          "|",
-          {
-            label: "이번주",
-            run: () => {
-              applyMaterialWeekRange(0);
-              loadMaterialBoard(true);
-            }
-          },
-          {
-            label: "다음2주",
-            run: () => {
-              applyMaterialWeekRange(0, 13);
-              loadMaterialBoard(true);
-            }
-          },
-          "|",
-          { label: "인쇄", enable: () => !!(state.materialBoard && (state.materialBoard.products || []).length), run: printCurrent }
-        ];
-      }
       if (onWeeks) {
         return [
           { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
@@ -811,6 +832,8 @@
     if (salesNav) salesNav.hidden = true;
     const productsNav = $("nav-products");
     if (productsNav) productsNav.hidden = true;
+    const materialsNav = document.querySelector('[data-orders-view="materials"]');
+    if (materialsNav) materialsNav.hidden = true;
     const loginTitle = document.querySelector("#login h1");
     if (loginTitle) loginTitle.textContent = "(주)지에스테크 협력사 포털";
     const userLabel = document.querySelector("#login-user-label span");
@@ -832,13 +855,41 @@
     const box = $("criteria");
     box.replaceChildren();
     if (state.module === "orders") {
-      const fields = [
-        field("발주일", dateInput("from", "2026-01-01"), el("span", { class: "tilde" }, "~"), dateInput("to", "2026-12-31")),
-        field("상태", select("status", supplier ? ["전체", "확정", "취소"] : ["전체", "작성", "확정", "취소"], "전체"))
-      ];
-      if (!supplier) fields.push(field("협력사", textInput("vendor", "vendor", "")));
-      fields.push(field("검색", searchInput("q", "문서번호, 품목")));
-      box.append.apply(box, fields);
+      if (isMaterialsView()) {
+        ensureMaterialRange();
+        const projectNames = materialProjectNames();
+        if (!state.materialProject && projectNames.length) state.materialProject = projectNames[0];
+        const projectSelect = select("materialProject", projectNames.length ? projectNames : [""], state.materialProject || "");
+        projectSelect.addEventListener("change", () => {
+          state.materialProject = projectSelect.value || "";
+          state.filters.materialProject = state.materialProject;
+          loadMaterialBoard(true);
+        });
+        const fromInput = el("input", { type: "date", "data-filter": "materialFrom", value: state.materialFrom || "" });
+        const toInput = el("input", { type: "date", "data-filter": "materialTo", value: state.materialTo || "" });
+        fromInput.addEventListener("change", () => {
+          state.materialFrom = fromInput.value || "";
+          state.filters.materialFrom = state.materialFrom;
+        });
+        toInput.addEventListener("change", () => {
+          state.materialTo = toInput.value || "";
+          state.filters.materialTo = state.materialTo;
+        });
+        box.append(
+          field("프로젝트", projectSelect),
+          field("시작", fromInput),
+          field("종료", toInput),
+          field("검색", searchInput("q", "제품코드, 제품명, 설변계보"))
+        );
+      } else {
+        const fields = [
+          field("발주일", dateInput("from", "2026-01-01"), el("span", { class: "tilde" }, "~"), dateInput("to", "2026-12-31")),
+          field("상태", select("status", supplier ? ["전체", "확정", "취소"] : ["전체", "작성", "확정", "취소"], "전체"))
+        ];
+        if (!supplier) fields.push(field("협력사", textInput("vendor", "vendor", "")));
+        fields.push(field("검색", searchInput("q", "문서번호, 품목")));
+        box.append.apply(box, fields);
+      }
     } else if (state.module === "prices") {
       const statusValue = state.filters.status || "전체";
       const fields = [
@@ -879,34 +930,7 @@
       const onOrders = state.salesView === "orders";
       const onWeeks = state.salesView === "weeks";
       const onCompare = state.salesView === "compare";
-      const onMaterials = state.salesView === "materials";
-      if (onMaterials) {
-        ensureMaterialRange();
-        const projectNames = materialProjectNames();
-        if (!state.materialProject && projectNames.length) state.materialProject = projectNames[0];
-        const projectSelect = select("materialProject", projectNames.length ? projectNames : [""], state.materialProject || "");
-        projectSelect.addEventListener("change", () => {
-          state.materialProject = projectSelect.value || "";
-          state.filters.materialProject = state.materialProject;
-          loadMaterialBoard(true);
-        });
-        const fromInput = el("input", { type: "date", "data-filter": "materialFrom", value: state.materialFrom || "" });
-        const toInput = el("input", { type: "date", "data-filter": "materialTo", value: state.materialTo || "" });
-        fromInput.addEventListener("change", () => {
-          state.materialFrom = fromInput.value || "";
-          state.filters.materialFrom = state.materialFrom;
-        });
-        toInput.addEventListener("change", () => {
-          state.materialTo = toInput.value || "";
-          state.filters.materialTo = state.materialTo;
-        });
-        box.append(
-          field("프로젝트", projectSelect),
-          field("시작", fromInput),
-          field("종료", toInput),
-          field("검색", searchInput("q", "제품코드, 제품명, 설변계보"))
-        );
-      } else if (onOrders || onWeeks || onCompare) {
+      if (onOrders || onWeeks || onCompare) {
         box.append(
           field("회사", select("company", ["전체", ...companyNames], "전체")),
           field("검색", searchInput("q", onCompare ? "품번, 품명, 입고처, 회사" : onWeeks ? "품번, 품명, 입고처, 회사" : "문서번호, 입고처, 파일명, 품번"))
@@ -964,7 +988,7 @@
       paintTab();
       return;
     }
-    if (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare" || state.salesView === "materials")) {
+    if (isMaterialsView() || (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare"))) {
       const list = pane("list-pane week-board-pane", listCaption(), "list-cap");
       list.style.flexBasis = "100%";
       root.append(list);
@@ -986,7 +1010,7 @@
   function paintList() {
     const host = $("composite").querySelector(".list-pane .grid-scroll, .audit-pane .grid-scroll");
     if (!host) return;
-    if (state.module === "sales" && state.salesView === "materials") {
+    if (isMaterialsView()) {
       const board = state.materialBoard;
       if (!board) {
         host.replaceChildren(el("div", { class: "material-empty" }, "프로젝트를 선택하고 조회하세요. 설변 계보의 최신 제품만 표시됩니다."));
@@ -1749,7 +1773,8 @@
   }
 
   function isDraftLocationSelected() {
-    if (state.module !== "sales" || state.salesView === "weeks" || state.salesView === "compare" || state.salesView === "materials") return false;
+    if (isMaterialsView()) return false;
+    if (state.module !== "sales" || state.salesView === "weeks" || state.salesView === "compare") return false;
     return !!(
       state.salesView === "orders" ? selectedSalesOrder()?.draft
         : state.salesView === "projects" ? selectedProject()?.draft
@@ -3185,6 +3210,11 @@
   function filtered() {
     const filters = state.filters;
     if (state.module === "orders") {
+      if (isMaterialsView()) {
+        const board = state.materialBoard;
+        if (!board) return [];
+        return filteredMaterialProducts(board);
+      }
       return data.orders.filter((order) => {
         if (order.draft) return false;
         if (supplier && (!supplierOwns(order.vendor) || order.status === "작성")) return false;
@@ -3263,11 +3293,6 @@
       }
       if (state.salesView === "compare") {
         return compareVisibleProducts(ediCompareBoard()).map((product) => Object.assign({ id: product.key }, product));
-      }
-      if (state.salesView === "materials") {
-        const board = state.materialBoard;
-        if (!board) return [];
-        return filteredMaterialProducts(board);
       }
       if (state.salesView === "revisions") {
         return data.products.filter((row) => {
@@ -5632,11 +5657,11 @@
       if (state.salesView === "orders") return "EDI 목록";
       if (state.salesView === "weeks") return "주차별 스케줄 (전 제품)";
       if (state.salesView === "compare") return "전주·이번주 비교 (제품별)";
-      if (state.salesView === "materials") return "프로젝트별 소재 입출고";
       if (state.salesView === "projects") return "프로젝트";
       if (state.salesView === "revisions") return "설변관리";
       return "입고처";
     }
+    if (isMaterialsView()) return "프로젝트별 소재 입출고";
     return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정" }[state.module];
   }
   function detailCaption() {
@@ -5644,11 +5669,11 @@
       if (state.salesView === "orders") return "EDI 정보";
       if (state.salesView === "weeks") return "주차별";
       if (state.salesView === "compare") return "비교";
-      if (state.salesView === "materials") return "소재관리";
       if (state.salesView === "projects") return "프로젝트 정보";
       if (state.salesView === "revisions") return "설변 정보";
       return "입고처 정보";
     }
+    if (isMaterialsView()) return "소재관리";
     return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보" }[state.module];
   }
   function lineCaption() {
