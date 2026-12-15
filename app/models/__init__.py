@@ -2,6 +2,7 @@
 
 from app.models.buyer import BuyerAccount
 from app.models.catalog import AuditLog, Item, ItemGroup, Order, OrderLine, Price, PriceAttachment, PriceHistory
+from app.models.material import MaterialEntry, MaterialProductMeta
 from app.models.product import Bom, BomLine, Company, Product
 from app.models.sales import (
     ReceivingLocation,
@@ -20,6 +21,8 @@ __all__ = [
     "Company",
     "Item",
     "ItemGroup",
+    "MaterialEntry",
+    "MaterialProductMeta",
     "Order",
     "OrderLine",
     "Price",

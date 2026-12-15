@@ -29,7 +29,13 @@
     filters: {},
     productView: "info",
     salesView: "locations",
-    compareOnlyDiff: false
+    compareOnlyDiff: false,
+    materialProject: "",
+    materialFrom: "",
+    materialTo: "",
+    materialBoard: null,
+    materialDirty: {},
+    materialMetaDirty: {}
   };
 
   const $ = (id) => document.getElementById(id);
@@ -108,6 +114,7 @@
     if (view === "orders") return "orders";
     if (view === "projects") return "projects";
     if (view === "revisions") return "revisions";
+    if (view === "materials") return "materials";
     if (view === "weeks") return "weeks";
     if (view === "compare") return "compare";
     return "locations";
@@ -188,6 +195,14 @@
     renderCommand();
     renderWorkspace();
     renderStatus();
+    if (name === "sales" && state.salesView === "materials") {
+      ensureMaterialRange();
+      if (!state.materialProject) {
+        const names = materialProjectNames();
+        if (names.length) state.materialProject = names[0];
+      }
+      loadMaterialBoard(false);
+    }
   }
 
   function renderCommand() {
@@ -376,7 +391,8 @@
       const onOrders = state.salesView === "orders";
       const onWeeks = state.salesView === "weeks";
       const onCompare = state.salesView === "compare";
-      const record = onWeeks || onCompare
+      const onMaterials = state.salesView === "materials";
+      const record = onWeeks || onCompare || onMaterials
         ? null
         : onOrders
           ? selectedSalesOrder()
@@ -386,6 +402,35 @@
               ? selectedRevision()
               : selectedLocation();
       const inUse = !record || record.use !== "중지";
+      if (onMaterials) {
+        const dirty = Object.keys(state.materialDirty).length + Object.keys(state.materialMetaDirty).length;
+        return [
+          { label: "조회", kind: "primary", run: () => loadMaterialBoard(true) },
+          {
+            label: dirty ? "저장(" + dirty + ")" : "저장",
+            kind: dirty ? "primary" : "",
+            enable: () => dirty > 0,
+            run: saveMaterialBoard
+          },
+          "|",
+          {
+            label: "이번주",
+            run: () => {
+              applyMaterialWeekRange(0);
+              loadMaterialBoard(true);
+            }
+          },
+          {
+            label: "다음2주",
+            run: () => {
+              applyMaterialWeekRange(0, 13);
+              loadMaterialBoard(true);
+            }
+          },
+          "|",
+          { label: "인쇄", enable: () => !!(state.materialBoard && (state.materialBoard.products || []).length), run: printCurrent }
+        ];
+      }
       if (onWeeks) {
         return [
           { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
@@ -834,7 +879,34 @@
       const onOrders = state.salesView === "orders";
       const onWeeks = state.salesView === "weeks";
       const onCompare = state.salesView === "compare";
-      if (onOrders || onWeeks || onCompare) {
+      const onMaterials = state.salesView === "materials";
+      if (onMaterials) {
+        ensureMaterialRange();
+        const projectNames = materialProjectNames();
+        if (!state.materialProject && projectNames.length) state.materialProject = projectNames[0];
+        const projectSelect = select("materialProject", projectNames.length ? projectNames : [""], state.materialProject || "");
+        projectSelect.addEventListener("change", () => {
+          state.materialProject = projectSelect.value || "";
+          state.filters.materialProject = state.materialProject;
+          loadMaterialBoard(true);
+        });
+        const fromInput = el("input", { type: "date", "data-filter": "materialFrom", value: state.materialFrom || "" });
+        const toInput = el("input", { type: "date", "data-filter": "materialTo", value: state.materialTo || "" });
+        fromInput.addEventListener("change", () => {
+          state.materialFrom = fromInput.value || "";
+          state.filters.materialFrom = state.materialFrom;
+        });
+        toInput.addEventListener("change", () => {
+          state.materialTo = toInput.value || "";
+          state.filters.materialTo = state.materialTo;
+        });
+        box.append(
+          field("프로젝트", projectSelect),
+          field("시작", fromInput),
+          field("종료", toInput),
+          field("검색", searchInput("q", "제품코드, 제품명, 설변계보"))
+        );
+      } else if (onOrders || onWeeks || onCompare) {
         box.append(
           field("회사", select("company", ["전체", ...companyNames], "전체")),
           field("검색", searchInput("q", onCompare ? "품번, 품명, 입고처, 회사" : onWeeks ? "품번, 품명, 입고처, 회사" : "문서번호, 입고처, 파일명, 품번"))
@@ -892,7 +964,7 @@
       paintTab();
       return;
     }
-    if (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare")) {
+    if (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare" || state.salesView === "materials")) {
       const list = pane("list-pane week-board-pane", listCaption(), "list-cap");
       list.style.flexBasis = "100%";
       root.append(list);
@@ -914,6 +986,27 @@
   function paintList() {
     const host = $("composite").querySelector(".list-pane .grid-scroll, .audit-pane .grid-scroll");
     if (!host) return;
+    if (state.module === "sales" && state.salesView === "materials") {
+      const board = state.materialBoard;
+      if (!board) {
+        host.replaceChildren(el("div", { class: "material-empty" }, "프로젝트를 선택하고 조회하세요. 설변 계보의 최신 제품만 표시됩니다."));
+      } else {
+        const products = filteredMaterialProducts(board);
+        host.replaceChildren(buildMaterialBoardTable(board, products));
+      }
+      const meta = document.querySelector(".list-pane .cap-meta, .audit-pane .cap-meta");
+      if (meta) {
+        const products = board ? filteredMaterialProducts(board) : [];
+        const dirty = Object.keys(state.materialDirty).length + Object.keys(state.materialMetaDirty).length;
+        meta.textContent = board
+          ? (board.project || "") + " · 제품 " + products.length + " · 일수 " + (board.days || []).length + (dirty ? " · 미저장 " + dirty : "")
+          : "소재관리";
+      }
+      host.onclick = null;
+      host.onkeydown = null;
+      paintTab();
+      return;
+    }
     if (state.module === "sales" && state.salesView === "compare") {
       const board = ediCompareBoard();
       const products = compareVisibleProducts(board);
@@ -1656,7 +1749,7 @@
   }
 
   function isDraftLocationSelected() {
-    if (state.module !== "sales" || state.salesView === "weeks" || state.salesView === "compare") return false;
+    if (state.module !== "sales" || state.salesView === "weeks" || state.salesView === "compare" || state.salesView === "materials") return false;
     return !!(
       state.salesView === "orders" ? selectedSalesOrder()?.draft
         : state.salesView === "projects" ? selectedProject()?.draft
@@ -3170,6 +3263,11 @@
       }
       if (state.salesView === "compare") {
         return compareVisibleProducts(ediCompareBoard()).map((product) => Object.assign({ id: product.key }, product));
+      }
+      if (state.salesView === "materials") {
+        const board = state.materialBoard;
+        if (!board) return [];
+        return filteredMaterialProducts(board);
       }
       if (state.salesView === "revisions") {
         return data.products.filter((row) => {
@@ -5245,11 +5343,296 @@
   function orderBlob(order) {
     return (order.id + order.vendor + order.lines.map((line) => line.code + line.name).join("")).toLowerCase();
   }
+  function mondayOf(dateObj) {
+    const d = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+    const day = d.getDay();
+    const diff = day === 0 ? -6 : 1 - day;
+    d.setDate(d.getDate() + diff);
+    return d;
+  }
+
+  function formatIsoDate(dateObj) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+    const d = String(dateObj.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + d;
+  }
+
+  function ensureMaterialRange() {
+    if (state.materialFrom && state.materialTo) return;
+    applyMaterialWeekRange(0, 13);
+  }
+
+  function applyMaterialWeekRange(weekOffset, spanDays) {
+    const start = mondayOf(today);
+    start.setDate(start.getDate() + (Number(weekOffset) || 0) * 7);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    end.setDate(end.getDate() + (spanDays == null ? 6 : Number(spanDays)));
+    state.materialFrom = formatIsoDate(start);
+    state.materialTo = formatIsoDate(end);
+  }
+
+  function materialProjectNames() {
+    const names = {};
+    data.products.forEach((row) => {
+      if (row.draft || row.use === "중지") return;
+      const project = String(row.project || "").trim();
+      if (!project) return;
+      names[project] = true;
+    });
+    (data.projects || []).forEach((row) => {
+      if (row.draft || row.use === "중지") return;
+      const project = String(row.name || "").trim();
+      if (project) names[project] = true;
+    });
+    return Object.keys(names).sort((a, b) => a.localeCompare(b, "ko"));
+  }
+
+  function materialDirtyKey(productCode, rowKey, day) {
+    return [state.materialProject || "", productCode || "", rowKey || "", day || ""].join("|");
+  }
+
+  function filteredMaterialProducts(board) {
+    const q = String((state.filters && state.filters.q) || "").trim().toLowerCase();
+    return (board.products || []).filter((row) => {
+      if (!q) return true;
+      const lineage = Array.isArray(row.lineage) ? row.lineage.join(" ") : "";
+      return [row.code, row.name, lineage, row.project].join(" ").toLowerCase().includes(q);
+    });
+  }
+
+  function materialCellQty(product, rowKey, day) {
+    const dirtyKey = materialDirtyKey(product.code, rowKey, day);
+    if (Object.prototype.hasOwnProperty.call(state.materialDirty, dirtyKey)) {
+      return state.materialDirty[dirtyKey];
+    }
+    const values = (product.values && product.values[rowKey]) || {};
+    return values[day] == null || values[day] === "" ? "" : values[day];
+  }
+
+  function materialRowTotal(product, rowKey, days) {
+    let sum = 0;
+    days.forEach((day) => {
+      const raw = materialCellQty(product, rowKey, day);
+      const n = Number(raw);
+      if (!Number.isNaN(n)) sum += n;
+    });
+    return sum;
+  }
+
+  function recalcMaterialVendorStock(product, days) {
+    if (!product.values) product.values = {};
+    let running = 0;
+    const stock = {};
+    days.forEach((day) => {
+      const out = Number(materialCellQty(product, "transfer_out", day) || 0);
+      const good = Number(materialCellQty(product, "return_good", day) || 0);
+      const defect = Number(materialCellQty(product, "return_defect", day) || 0);
+      running += out - good - defect;
+      stock[day] = running;
+    });
+    product.values.vendor_stock = stock;
+  }
+
+  function loadMaterialBoard(announce) {
+    ensureMaterialRange();
+    const project = state.materialProject || materialProjectNames()[0] || "";
+    state.materialProject = project;
+    if (!project) {
+      state.materialBoard = null;
+      state.materialDirty = {};
+      state.materialMetaDirty = {};
+      paintList();
+      renderCommand();
+      renderStatus();
+      if (announce) toast("제품정보에 프로젝트가 있는 제품이 없습니다.");
+      return;
+    }
+    const params = new URLSearchParams({
+      project: project,
+      from: state.materialFrom,
+      to: state.materialTo
+    });
+    fetch(apiBase() + "/materials/board?" + params.toString(), { headers: authHeaders(false) })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "소재 보드를 불러오지 못했습니다.");
+        state.materialBoard = body;
+        state.materialDirty = {};
+        state.materialMetaDirty = {};
+        paintList();
+        renderCommand();
+        renderStatus();
+        if (announce) toast((body.project || project) + " · 제품 " + ((body.products || []).length) + "건");
+      })
+      .catch((error) => {
+        state.materialBoard = null;
+        paintList();
+        renderCommand();
+        toast(error.message || "소재 보드를 불러오지 못했습니다.");
+      });
+  }
+
+  function saveMaterialBoard() {
+    const board = state.materialBoard;
+    if (!board) return;
+    const cells = Object.keys(state.materialDirty).map((key) => {
+      const parts = key.split("|");
+      return {
+        project: parts[0],
+        product_code: parts[1],
+        row_key: parts[2],
+        day: parts[3],
+        qty: Number(state.materialDirty[key] || 0)
+      };
+    });
+    const metas = Object.keys(state.materialMetaDirty).map((code) => ({
+      project: board.project,
+      product_code: code,
+      pack_qty: Number(state.materialMetaDirty[code] || 0),
+      note: ""
+    }));
+    if (!cells.length && !metas.length) {
+      toast("변경된 내용이 없습니다.");
+      return;
+    }
+    const tasks = [];
+    if (cells.length) {
+      tasks.push(
+        fetch(apiBase() + "/materials/cells", {
+          method: "PUT",
+          headers: authHeaders(true),
+          body: JSON.stringify({ cells: cells })
+        }).then(async (response) => {
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.message || "수량 저장에 실패했습니다.");
+          return body;
+        })
+      );
+    }
+    metas.forEach((meta) => {
+      tasks.push(
+        fetch(apiBase() + "/materials/meta", {
+          method: "PUT",
+          headers: authHeaders(true),
+          body: JSON.stringify(meta)
+        }).then(async (response) => {
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.message || "출하수량 저장에 실패했습니다.");
+          return body;
+        })
+      );
+    });
+    Promise.all(tasks)
+      .then(() => {
+        toast("소재 수량을 저장했습니다.");
+        loadMaterialBoard(false);
+      })
+      .catch((error) => toast(error.message || "소재 저장에 실패했습니다."));
+  }
+
+  function buildMaterialBoardTable(board, products) {
+    const days = board.days || [];
+    const rows = board.rows || [];
+    if (!products.length) {
+      return el("div", { class: "material-empty" }, "표시할 최신 설변/제품이 없습니다. 제품정보의 프로젝트를 확인하세요.");
+    }
+    const table = el("table", { class: "grid material-board" });
+    const thead = el("thead");
+    const head = el("tr");
+    head.append(
+      el("th", { class: "material-sticky" }, "제품"),
+      el("th", { class: "material-sticky-2" }, "항목"),
+      el("th", {}, "합계")
+    );
+    days.forEach((day) => {
+      const label = String(day).slice(5).replace("-", "/");
+      head.append(el("th", {}, label));
+    });
+    thead.append(head);
+    table.append(thead);
+    const tbody = el("tbody");
+    products.forEach((product) => {
+      recalcMaterialVendorStock(product, days);
+      const lineage = Array.isArray(product.lineage) && product.lineage.length > 1
+        ? product.lineage.join(" → ")
+        : "";
+      rows.forEach((rowDef, rowIndex) => {
+        const tr = el("tr", { class: rowDef.input ? "" : "material-calc" });
+        if (rowIndex === 0) {
+          const productCell = el("td", {
+            class: "material-sticky material-product",
+            rowspan: String(rows.length)
+          });
+          const packValue = Object.prototype.hasOwnProperty.call(state.materialMetaDirty, product.code)
+            ? state.materialMetaDirty[product.code]
+            : (product.pack_qty || 0);
+          const packInput = el("input", {
+            class: "material-pack",
+            type: "number",
+            step: "1",
+            value: packValue === "" || packValue == null ? "" : String(packValue)
+          });
+          packInput.addEventListener("input", () => {
+            state.materialMetaDirty[product.code] = packInput.value === "" ? 0 : Number(packInput.value || 0);
+            packInput.classList.add("is-dirty");
+            renderCommand();
+            renderStatus();
+          });
+          productCell.append(
+            el("div", {}, product.code || ""),
+            el("div", {}, product.name || ""),
+            lineage ? el("div", { style: "font-weight:500;color:#5a6f82;font-size:11px;" }, lineage) : null,
+            el("div", { style: "margin-top:4px;font-weight:500;" }, "출하수량 "),
+            packInput
+          );
+          tr.append(productCell);
+        }
+        tr.append(el("td", { class: "material-sticky-2" }, rowDef.label || rowDef.key));
+        const total = materialRowTotal(product, rowDef.key, days);
+        tr.append(el("td", { class: "material-total" }, total ? String(total) : ""));
+        days.forEach((day) => {
+          const td = el("td", { class: "material-day" });
+          const qty = materialCellQty(product, rowDef.key, day);
+          if (rowDef.input) {
+            const input = el("input", {
+              type: "number",
+              step: "1",
+              value: qty === "" || qty == null ? "" : String(qty)
+            });
+            const dirtyKey = materialDirtyKey(product.code, rowDef.key, day);
+            if (Object.prototype.hasOwnProperty.call(state.materialDirty, dirtyKey)) {
+              input.classList.add("is-dirty");
+            }
+            input.addEventListener("input", () => {
+              const next = input.value === "" ? 0 : Number(input.value || 0);
+              state.materialDirty[dirtyKey] = Number.isNaN(next) ? 0 : next;
+              input.classList.add("is-dirty");
+              if (rowDef.key === "transfer_out" || rowDef.key === "return_good" || rowDef.key === "return_defect") {
+                recalcMaterialVendorStock(product, days);
+              }
+              renderCommand();
+              renderStatus();
+            });
+            td.append(input);
+          } else {
+            td.textContent = qty === "" || qty == null ? "" : String(qty);
+          }
+          tr.append(td);
+        });
+        tbody.append(tr);
+      });
+    });
+    table.append(tbody);
+    return table;
+  }
+
   function listCaption() {
     if (state.module === "sales") {
       if (state.salesView === "orders") return "EDI 목록";
       if (state.salesView === "weeks") return "주차별 스케줄 (전 제품)";
       if (state.salesView === "compare") return "전주·이번주 비교 (제품별)";
+      if (state.salesView === "materials") return "프로젝트별 소재 입출고";
       if (state.salesView === "projects") return "프로젝트";
       if (state.salesView === "revisions") return "설변관리";
       return "입고처";
@@ -5261,6 +5644,7 @@
       if (state.salesView === "orders") return "EDI 정보";
       if (state.salesView === "weeks") return "주차별";
       if (state.salesView === "compare") return "비교";
+      if (state.salesView === "materials") return "소재관리";
       if (state.salesView === "projects") return "프로젝트 정보";
       if (state.salesView === "revisions") return "설변 정보";
       return "입고처 정보";
