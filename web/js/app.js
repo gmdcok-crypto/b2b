@@ -383,7 +383,13 @@
             run: savePsiBoard
           },
           "|",
-          { label: "자재추가", run: addPsiItem },
+          { label: "부자재추가", run: addPsiItem },
+          {
+            label: "부자재삭제",
+            kind: "danger",
+            enable: () => !!(state.psiBoard && (state.psiBoard.items || []).length),
+            run: deletePsiItemPrompt
+          },
           { label: "부자재BOM", run: importPsiFromBom }
         ];
         if (isBev3) {
@@ -6080,11 +6086,49 @@
     })
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.message || "자재를 추가하지 못했습니다.");
-        toast("자재를 추가했습니다.");
+        if (!response.ok) throw new Error(body.message || "부자재를 추가하지 못했습니다.");
+        toast("부자재를 추가했습니다.");
         loadPsiBoard(false);
       })
-      .catch((error) => toast(error.message || "자재를 추가하지 못했습니다."));
+      .catch((error) => toast(error.message || "부자재를 추가하지 못했습니다."));
+  }
+
+  function deletePsiItem(partNo) {
+    const project = state.psiProject || "";
+    const code = String(partNo || "").trim();
+    if (!project || !code) {
+      toast("프로젝트와 PART NO가 필요합니다.");
+      return;
+    }
+    if (!window.confirm(code + " 부자재를 PSI에서 삭제할까요?\n(일자 수량도 삭제되며, BOM 불러오기 때 다시 추가되지 않습니다)")) return;
+    const params = new URLSearchParams({ project: project, part_no: code });
+    fetch(apiBase() + "/psi/items?" + params.toString(), {
+      method: "DELETE",
+      headers: authHeaders(false)
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "부자재를 삭제하지 못했습니다.");
+        Object.keys(state.psiDirty).forEach((key) => {
+          if (key.indexOf("|" + code + "|") >= 0) delete state.psiDirty[key];
+        });
+        delete state.psiMetaDirty[code];
+        toast(code + " 부자재를 삭제했습니다.");
+        loadPsiBoard(false);
+      })
+      .catch((error) => toast(error.message || "부자재를 삭제하지 못했습니다."));
+  }
+
+  function deletePsiItemPrompt() {
+    const items = (state.psiBoard && state.psiBoard.items) || [];
+    if (!items.length) {
+      toast("삭제할 부자재가 없습니다.");
+      return;
+    }
+    const hint = items.slice(0, 8).map((row) => row.part_no).join(", ") + (items.length > 8 ? " …" : "");
+    const partNo = window.prompt("삭제할 PART NO를 입력하세요.\n등록: " + hint);
+    if (partNo == null) return;
+    deletePsiItem(partNo);
   }
 
   function importPsiFromBom() {
@@ -6093,7 +6137,7 @@
       toast("프로젝트를 먼저 선택하세요.");
       return;
     }
-    if (!window.confirm(project + " 제품 BOM의 양산품·부자재 PART NO만 PSI에 불러올까요?\n(기초재고·일자 수량은 유지됩니다)")) return;
+    if (!window.confirm(project + " BOM의 양산품·부자재 중, 아직 없는 PART만 추가할까요?\n(삭제한 부자재·기존 기초재고·일자 수량은 유지됩니다)")) return;
     fetch(apiBase() + "/psi/import-bom?project=" + encodeURIComponent(project), {
       method: "POST",
       headers: authHeaders(true)
@@ -6237,12 +6281,23 @@
             renderCommand();
             renderStatus();
           });
+          const removeBtn = el("button", {
+            type: "button",
+            class: "link-btn",
+            style: "margin-top:6px;color:#a33;"
+          }, "삭제");
+          removeBtn.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            deletePsiItem(item.part_no);
+          });
           cell.append(
             el("div", {}, item.part_no || ""),
             el("div", {}, item.vendor_name || ""),
             el("div", {}, item.spec || ""),
             el("div", { style: "margin-top:4px;font-weight:500;" }, "기초재고 "),
-            openingInput
+            openingInput,
+            el("div", {}, removeBtn)
           );
           tr.append(cell);
         }

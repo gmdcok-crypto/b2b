@@ -66,3 +66,15 @@ class PsiItemUsage(Base):
     ref_key: Mapped[str] = mapped_column(String(40))
     qty_per: Mapped[float] = mapped_column(Float, default=1, server_default="1")
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class PsiItemExclusion(Base):
+    """PSI에서 삭제한 부자재. BOM 불러오기 때 다시 넣지 않는다."""
+
+    __tablename__ = "psi_item_exclusions"
+    __table_args__ = (UniqueConstraint("project", "part_no", name="uq_psi_item_exclusions"),)
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    project: Mapped[str] = mapped_column(String(100))
+    part_no: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())

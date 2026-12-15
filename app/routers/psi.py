@@ -20,7 +20,7 @@ from app.core.errors import AppError
 from app.core.tokens import require_buyer
 from app.models.catalog import Item, Price
 from app.models.product import Bom, BomLine, Product
-from app.models.psi import PsiEntry, PsiItem, PsiItemUsage
+from app.models.psi import PsiEntry, PsiItem, PsiItemExclusion, PsiItemUsage
 from app.models.supplier import Supplier
 from app.routers.materials import tip_products_for_project
 from app.routers.products import ensure_companies
@@ -340,10 +340,29 @@ def _bom_usages_for_project(db: Session, project: str) -> dict[str, list[dict]]:
     return out
 
 
+def _excluded_part_nos(db: Session, project: str) -> set[str]:
+    return {
+        (row.part_no or "").strip().upper()
+        for row in db.scalars(select(PsiItemExclusion).where(PsiItemExclusion.project == project)).all()
+        if (row.part_no or "").strip()
+    }
+
+
+def _clear_exclusion(db: Session, project: str, part_no: str) -> None:
+    row = db.scalar(
+        select(PsiItemExclusion).where(
+            PsiItemExclusion.project == project,
+            PsiItemExclusion.part_no == part_no,
+        )
+    )
+    if row is not None:
+        db.delete(row)
+
+
 def _import_from_project_bom(db: Session, project: str, *, only_missing: bool = True) -> int:
     """프로젝트 제품 BOM의 부자재만 PSI PART NO로 등록하고 양품 소요(good)를 맞춘다.
 
-    기존 불량(ST) 매핑은 유지한다. only_missing이면 없는 PART만 추가하고
+    삭제(제외)한 PART는 다시 넣지 않는다. only_missing이면 없는 PART만 추가하고
     이미 있는 자재의 양품 소요만 갱신한다.
     """
     project_name = (project or "").strip()
@@ -352,9 +371,12 @@ def _import_from_project_bom(db: Session, project: str, *, only_missing: bool = 
     parts = _bom_parts_for_project(db, project_name)
     if not parts:
         return 0
+    excluded = _excluded_part_nos(db, project_name)
     changed = 0
     for index, part in enumerate(parts):
         part_no = _clean_part_no(part["part_no"])
+        if part_no in excluded:
+            continue
         row = db.scalar(select(PsiItem).where(PsiItem.project == project_name, PsiItem.part_no == part_no))
         created = False
         if row is None:
@@ -567,11 +589,15 @@ def _apply_bev3_catalog(db: Session, *, only_missing: bool = False) -> int:
     """BEV3 PSI 정리 시트의 PART NO·업체·규격·ST 소요를 등록한다.
 
     only_missing=True 이면 없는 PART NO만 추가하고, 기존 행은 유지한다.
+    삭제(제외)한 PART는 다시 넣지 않는다.
     """
     project = "BEV3"
+    excluded = _excluded_part_nos(db, project)
     upserted = 0
     for index, item in enumerate(BEV3_PSI_CATALOG):
         part_no = _clean_part_no(str(item["part_no"]))
+        if part_no in excluded:
+            continue
         row = db.scalar(select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no))
         if row is None:
             row = PsiItem(project=project, part_no=part_no, opening_stock=0)
@@ -789,6 +815,7 @@ def upsert_psi_item(
     part_no = _clean_part_no(body.part_no)
     if not project:
         raise AppError("invalid_item", "프로젝트와 PART NO가 필요합니다.")
+    _clear_exclusion(db, project, part_no)
     row = db.scalar(select(PsiItem).where(PsiItem.project == project, PsiItem.part_no == part_no))
     created = False
     if row is None:
@@ -849,13 +876,14 @@ def import_psi_from_bom(
     project_name = (project or "").strip()
     if not project_name:
         raise AppError("invalid_project", "프로젝트를 선택하세요.")
-    added = _import_from_project_bom(db, project_name, only_missing=False)
+    # 관리 목록 유지: 없는 부자재만 추가, 삭제(제외)한 PART는 건너뜀
+    added = _import_from_project_bom(db, project_name, only_missing=True)
     overlay = 0
     if _is_bev3(project_name):
         _apply_bev3_catalog(db, only_missing=True)
         overlay = _overlay_bev3_defect_from_catalog(db)
     if added == 0 and overlay == 0:
-        raise AppError("empty_bom", "이 프로젝트 BOM에 양산품·부자재 품목이 없습니다.")
+        raise AppError("empty_bom", "추가할 양산품·부자재가 없거나 모두 제외되었습니다.")
     audit = add_audit(
         db,
         user=user,
@@ -878,7 +906,7 @@ def seed_bev3_psi(
     user = actor_name(authorization)
     require_buyer(authorization)
     project = "BEV3"
-    bom_count = _import_from_project_bom(db, project, only_missing=False)
+    bom_count = _import_from_project_bom(db, project, only_missing=True)
     excel_count = _apply_bev3_catalog(db, only_missing=True)
     overlay = _overlay_bev3_defect_from_catalog(db)
     audit = add_audit(
@@ -924,14 +952,23 @@ def delete_psi_item(
     ).all():
         db.delete(usage)
     db.delete(row)
+    # BOM/엑셀 동기화 때 다시 안 올라오게 제외
+    excluded = db.scalar(
+        select(PsiItemExclusion).where(
+            PsiItemExclusion.project == project_name,
+            PsiItemExclusion.part_no == code,
+        )
+    )
+    if excluded is None:
+        db.add(PsiItemExclusion(project=project_name, part_no=code))
     audit = add_audit(
         db,
         user=user,
         action="삭제",
         target=code,
-        after="",
-        note=f"PSI자재 {project_name}",
+        after="excluded",
+        note=f"PSI부자재제외 {project_name}",
     )
     db.commit()
     db.refresh(audit)
-    return {"deleted": True, "audit": audit_public(audit)}
+    return {"deleted": True, "excluded": True, "audit": audit_public(audit)}
