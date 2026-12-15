@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -17,6 +18,7 @@ from app.core.errors import AppError
 from app.core.tokens import require_buyer
 from app.models.material import MaterialEntry, MaterialProductMeta
 from app.models.product import Product
+from app.models.sales import SalesOrderLine, SalesOrderRelease
 from app.routers.products import ensure_companies, product_lineage, published_product
 from app.routers.suppliers import db_session
 from app.routers.trade import clean_code
@@ -26,6 +28,7 @@ router = APIRouter(tags=["materials"])
 
 # BEV3 외주가공 시트에 맞춘 기본 행 템플릿
 MATERIAL_ROWS: list[dict] = [
+    {"key": "ship_qty", "label": "출하수량", "input": False, "calc": "edi"},
     {"key": "assembly_plan", "label": "조립계획(발주)", "input": True},
     {"key": "transfer_out", "label": "본공장 → 외주", "input": True},
     {"key": "return_good", "label": "외주 → 공장 양품", "input": True},
@@ -40,6 +43,8 @@ MATERIAL_ROWS: list[dict] = [
 
 ROW_KEYS = {row["key"] for row in MATERIAL_ROWS}
 INPUT_KEYS = {row["key"] for row in MATERIAL_ROWS if row.get("input")}
+# DB에 저장·표시하는 행 (계산 재고 제외)
+STORED_KEYS = INPUT_KEYS | {"ship_qty"}
 
 
 class MaterialCellBody(BaseModel):
@@ -153,6 +158,156 @@ def _apply_calcs(values: dict[str, dict[str, float]], days: list[str]) -> dict[s
     return out
 
 
+def _parse_edi_week_monday(raw: str) -> date | None:
+    """EDI 주차(MM/DD/YY 등) → 해당 주 월요일."""
+    text = (raw or "").strip()
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2})$", text)
+    if m:
+        year = 2000 + int(m.group(3))
+        month = int(m.group(1))
+        day = int(m.group(2))
+        try:
+            dt = date(year, month, day)
+        except ValueError:
+            return None
+        return dt - timedelta(days=dt.weekday())
+    try:
+        dt = date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+    return dt - timedelta(days=dt.weekday())
+
+
+def _latest_edi_release_ids(db: Session) -> list[int]:
+    """입고처별 최신 수주 릴리즈 ID."""
+    releases = list(db.scalars(select(SalesOrderRelease).order_by(SalesOrderRelease.id.asc())).all())
+    by_ship: dict[str, int] = {}
+    for row in releases:
+        by_ship[(row.ship_to_code or "").strip()] = row.id
+    return list(by_ship.values())
+
+
+def _edi_part_to_tip(db: Session, tips: list[Product]) -> dict[str, str]:
+    """EDI 품번 → 소재관리 말단 제품코드 (설변 계보 포함)."""
+    mapping: dict[str, str] = {}
+    for tip in tips:
+        tip_code = (tip.code or "").strip()
+        if not tip_code:
+            continue
+        for code in product_lineage(db, tip):
+            key = (code or "").strip().upper()
+            if key and key != "NULL":
+                mapping[key] = tip_code
+        mapping[tip_code.upper()] = tip_code
+    return mapping
+
+
+def _upsert_material_entry(
+    db: Session,
+    *,
+    project: str,
+    product_code: str,
+    row_key: str,
+    day: date,
+    qty: float,
+) -> bool:
+    row = db.scalar(
+        select(MaterialEntry).where(
+            MaterialEntry.project == project,
+            MaterialEntry.product_code == product_code,
+            MaterialEntry.row_key == row_key,
+            MaterialEntry.day == day,
+        )
+    )
+    qty = float(qty or 0)
+    if qty == 0:
+        if row is None:
+            return False
+        db.delete(row)
+        return True
+    if row is None:
+        db.add(
+            MaterialEntry(
+                project=project,
+                product_code=product_code,
+                row_key=row_key,
+                day=day,
+                qty=qty,
+            )
+        )
+        return True
+    if float(row.qty or 0) == qty:
+        return False
+    row.qty = qty
+    row.updated_at = datetime.utcnow()
+    return True
+
+
+def sync_ship_qty_from_edi(
+    db: Session,
+    project: str,
+    start: date,
+    end: date,
+    tips: list[Product],
+) -> int:
+    """영업 주차별 수주 수량을 출하수량(주차 월요일)에 반영한다.
+
+    입고처별 최신 릴리즈만 쓰고, 동일 품번·주차는 입고처 합산한다.
+    """
+    project_name = (project or "").strip()
+    if not project_name or not tips:
+        return 0
+    aliases = _edi_part_to_tip(db, tips)
+    release_ids = _latest_edi_release_ids(db)
+    desired: dict[str, dict[str, float]] = {tip.code: {} for tip in tips if tip.code}
+    if release_ids:
+        lines = db.scalars(select(SalesOrderLine).where(SalesOrderLine.release_id.in_(release_ids))).all()
+        for line in lines:
+            tip_code = aliases.get((line.part_number or "").strip().upper())
+            if not tip_code:
+                continue
+            monday = _parse_edi_week_monday(line.week_start or "")
+            if monday is None or monday < start or monday > end:
+                continue
+            day_key = monday.isoformat()
+            bucket = desired.setdefault(tip_code, {})
+            bucket[day_key] = float(bucket.get(day_key) or 0) + float(line.qty or 0)
+
+    changed = 0
+    tip_codes = [tip.code for tip in tips if tip.code]
+    existing = db.scalars(
+        select(MaterialEntry).where(
+            MaterialEntry.project == project_name,
+            MaterialEntry.product_code.in_(tip_codes),
+            MaterialEntry.row_key == "ship_qty",
+            MaterialEntry.day >= start,
+            MaterialEntry.day <= end,
+        )
+    ).all() if tip_codes else []
+    existing_map: dict[tuple[str, str], MaterialEntry] = {
+        (row.product_code, row.day.isoformat()): row for row in existing
+    }
+    keep: set[tuple[str, str]] = set()
+    for tip_code, day_map in desired.items():
+        for day_key, qty in day_map.items():
+            keep.add((tip_code, day_key))
+            if _upsert_material_entry(
+                db,
+                project=project_name,
+                product_code=tip_code,
+                row_key="ship_qty",
+                day=date.fromisoformat(day_key),
+                qty=qty,
+            ):
+                changed += 1
+    for key, row in existing_map.items():
+        if key in keep:
+            continue
+        db.delete(row)
+        changed += 1
+    return changed
+
+
 @router.get("/materials/projects")
 def list_material_projects(
     authorization: str | None = Header(default=None),
@@ -192,6 +347,10 @@ def material_board(
     days = _day_list(start, end)
     day_keys = [day.isoformat() for day in days]
     tips = tip_products_for_project(db, project_name)
+    # 영업 주차별 수주 → 출하수량(해당 주 월요일)
+    edi_synced = sync_ship_qty_from_edi(db, project_name, start, end, tips)
+    if edi_synced:
+        db.commit()
     metas = {
         row.product_code: row
         for row in db.scalars(
@@ -207,7 +366,7 @@ def material_board(
     ).all()
     by_product: dict[str, dict[str, dict[str, float]]] = {}
     for entry in entries:
-        if entry.row_key not in INPUT_KEYS:
+        if entry.row_key not in STORED_KEYS:
             continue
         product_map = by_product.setdefault(entry.product_code, {})
         row_map = product_map.setdefault(entry.row_key, {})
@@ -216,7 +375,7 @@ def material_board(
     products_out: list[dict] = []
     for row in tips:
         raw_values = by_product.get(row.code, {})
-        for key in INPUT_KEYS:
+        for key in STORED_KEYS:
             raw_values.setdefault(key, {})
         values = _apply_calcs(raw_values, day_keys)
         meta = metas.get(row.code)
@@ -235,6 +394,8 @@ def material_board(
         "days": day_keys,
         "rows": MATERIAL_ROWS,
         "products": products_out,
+        "edi_linked": True,
+        "edi_synced_cells": edi_synced,
     }
 
 

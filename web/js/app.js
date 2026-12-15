@@ -1,7 +1,7 @@
 (function () {
   const supplier = isSupplierPortal();
   const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [], products: [], companies: [], boms: {}, locations: [], projects: [], salesOrders: [] };
-  const TITLES = { orders: "발주", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업", smd: "SMD" };
+  const TITLES = { orders: "발주", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업", smd: "SMD", closing: "마감" };
   const ITEM_GROUPS = ["일반구매", "치공구", "양산품"];
   const ITEM_UNITS = ["EA", "M", "KG", "BOX"];
   let itemSeq = 1;
@@ -52,7 +52,8 @@
     smdTo: "",
     smdStage: 1,
     smdBoard: null,
-    smdDirty: {}
+    smdDirty: {},
+    closingMonth: ""
   };
 
   const $ = (id) => document.getElementById(id);
@@ -565,6 +566,13 @@
         { label: "인쇄", enable: () => !!account && !account.draft, run: printCurrent }
       ];
     }
+    if (state.module === "closing") {
+      return [
+        { label: "조회", kind: "primary", run: () => toast((state.closingMonth || "이번 달") + " 마감") },
+        "|",
+        { label: "인쇄", enable: () => false, run: printCurrent }
+      ];
+    }
     if (state.module === "sales") {
       const onProjects = state.salesView === "projects";
       const onRevisions = state.salesView === "revisions";
@@ -894,6 +902,7 @@
     hide(document.querySelector('.nav > .nav-item[data-module="vendors"]'), smdOnly);
     hide($("nav-smd"), false);
     hide($("nav-sales"), smdOnly);
+    hide(document.querySelector('.nav > .nav-item[data-module="closing"]'), smdOnly);
     hide(document.querySelector('.nav > .nav-item[data-module="audit"]'), smdOnly);
     const accountsNav = $("nav-accounts");
     if (accountsNav) accountsNav.hidden = smdOnly || !isBuyerAdmin();
@@ -979,6 +988,8 @@
     if (productsNav) productsNav.hidden = false;
     const smdNav = $("nav-smd");
     if (smdNav) smdNav.hidden = false;
+    const closingNav = document.querySelector('.nav > .nav-item[data-module="closing"]');
+    if (closingNav) closingNav.hidden = false;
     const help = $("login-help");
     if (help) {
       help.replaceChildren(
@@ -989,7 +1000,8 @@
         el("p", {}, "5. 영업 탭에서 입고처·프로젝트·수주(EDI PDF)를 관리합니다. 수주는 PDF 불러오기로 스케줄 테이블을 등록합니다."),
         el("p", {}, "6. SMD 양품관리: 일반 프로젝트는 SMD 단일 표, BEV3만 1차·2차기입입니다. 저장 시 PSI 소요에 반영됩니다."),
         el("p", {}, "7. 발주 > PSI 관리: 양산품·부자재 입고·재고를 기입합니다. 소요량은 SMD(조립·불량)에서 자동 반영됩니다."),
-        el("p", {}, "7. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
+        el("p", {}, "8. 마감 메뉴에서 월별 마감을 관리합니다."),
+        el("p", {}, "9. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
       );
     }
   }
@@ -1022,6 +1034,8 @@
     if (psiNav) psiNav.hidden = true;
     const smdNav = $("nav-smd");
     if (smdNav) smdNav.hidden = true;
+    const closingNav = document.querySelector('.nav > .nav-item[data-module="closing"]');
+    if (closingNav) closingNav.hidden = true;
     const loginTitle = document.querySelector("#login h1");
     if (loginTitle) loginTitle.textContent = "(주)지에스테크 협력사 포털";
     const userLabel = document.querySelector("#login-user-label span");
@@ -1176,6 +1190,23 @@
         field("사용", select("use", ["전체", "사용", "중지"], "전체")),
         field("검색", searchInput("q", "아이디, 이름"))
       );
+    } else if (state.module === "closing") {
+      ensureClosingMonth();
+      const companyNames = data.companies.filter((row) => row.use !== "중지").map((row) => row.name);
+      const monthInput = el("input", {
+        type: "month",
+        "data-filter": "closingMonth",
+        value: state.closingMonth || ""
+      });
+      monthInput.addEventListener("change", () => {
+        state.closingMonth = monthInput.value || "";
+        state.filters.closingMonth = state.closingMonth;
+      });
+      box.append(
+        field("마감월", monthInput),
+        field("회사", select("company", ["전체", ...companyNames], "전체")),
+        field("검색", searchInput("q", "협력사, 품목, 비고"))
+      );
     } else if (state.module === "sales") {
       const companyNames = data.companies.filter((row) => row.use !== "중지").map((row) => row.name);
       const onProjects = state.salesView === "projects";
@@ -1237,6 +1268,14 @@
     root.replaceChildren();
     if (state.module === "audit") {
       root.append(pane("audit-pane", "변경 이력", "audit-cap"));
+      paintList();
+      paintTab();
+      return;
+    }
+    if (state.module === "closing") {
+      const list = pane("list-pane week-board-pane", listCaption(), "list-cap");
+      list.style.flexBasis = "100%";
+      root.append(list);
       paintList();
       paintTab();
       return;
@@ -1321,7 +1360,13 @@
         const products = board ? filteredMaterialProducts(board) : [];
         const dirty = Object.keys(state.materialDirty).length + Object.keys(state.materialMetaDirty).length;
         meta.textContent = board
-          ? (board.project || "") + " · 제품 " + products.length + " · 일수 " + (board.days || []).length + (dirty ? " · 미저장 " + dirty : "")
+          ? (board.project || "") +
+            (board.edi_linked ? " · EDI출하" : "") +
+            " · 제품 " +
+            products.length +
+            " · 일수 " +
+            (board.days || []).length +
+            (dirty ? " · 미저장 " + dirty : "")
           : "소재관리";
       }
       host.onclick = null;
@@ -1385,6 +1430,28 @@
             (board.days || []).length +
             (dirty ? " · 미저장 " + dirty : "");
         }
+      }
+      host.onclick = null;
+      host.onkeydown = null;
+      paintTab();
+      return;
+    }
+    if (state.module === "closing") {
+      ensureClosingMonth();
+      const wrap = el("div", { class: "material-wrap" });
+      wrap.append(
+        el(
+          "div",
+          { class: "material-empty" },
+          (state.closingMonth || "마감월") +
+            " 마감 화면입니다. 조회 조건(마감월·회사)을 선택한 뒤 [조회]하세요. 상세 마감 표는 이어서 구성합니다."
+        )
+      );
+      host.replaceChildren(wrap);
+      const meta = document.querySelector(".list-pane .cap-meta, .audit-pane .cap-meta");
+      if (meta) {
+        const company = (state.filters && state.filters.company) || "전체";
+        meta.textContent = (state.closingMonth || "") + " · 회사 " + company;
       }
       host.onclick = null;
       host.onkeydown = null;
@@ -3660,6 +3727,9 @@
         return true;
       });
     }
+    if (state.module === "closing") {
+      return [];
+    }
     if (state.module === "sales") {
       if (state.salesView === "orders") {
         return data.salesOrders.filter((row) => {
@@ -3851,6 +3921,7 @@
     } else if (record && state.module === "vendors") text = (record.code || "신규") + " 협력사";
     else if (record && state.module === "accounts") text = (record.username || "신규") + " 계정";
     else if (state.module === "audit") text = "변경 이력";
+    else if (state.module === "closing") text = (state.closingMonth || "마감") + " 마감";
     else if (record && state.module === "sales") {
       if (state.salesView === "weeks") text = (record.part_number || "") + " 주차별";
       else if (state.salesView === "compare") text = (record.part_number || "") + " 비교";
@@ -5774,6 +5845,14 @@
     return y + "-" + m + "-" + d;
   }
 
+  function ensureClosingMonth() {
+    if (state.closingMonth) return;
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    state.closingMonth = y + "-" + m;
+  }
+
   function ensureMaterialRange() {
     if (state.materialFrom && state.materialTo) return;
     applyMaterialWeekRange(0, 13);
@@ -5879,7 +5958,10 @@
         paintList();
         renderCommand();
         renderStatus();
-        if (announce) toast((body.project || project) + " · 제품 " + ((body.products || []).length) + "건");
+        if (announce) {
+          const ediNote = body.edi_synced_cells ? " · EDI출하 " + body.edi_synced_cells + "칸" : "";
+          toast((body.project || project) + " · 제품 " + ((body.products || []).length) + "건" + ediNote);
+        }
       })
       .catch((error) => {
         state.materialBoard = null;
@@ -6552,9 +6634,14 @@
     const tbody = el("tbody");
     products.forEach((product) => {
       recalcMaterialVendorStock(product, days);
-      const lineage = Array.isArray(product.lineage) && product.lineage.length > 1
-        ? product.lineage.join(" → ")
-        : "";
+      const blankNull = (value) => {
+        const text = String(value == null ? "" : value).trim();
+        return !text || text.toUpperCase() === "NULL" ? "" : text;
+      };
+      const lineageParts = Array.isArray(product.lineage)
+        ? product.lineage.map(blankNull).filter(Boolean)
+        : [];
+      const lineage = lineageParts.length > 1 ? lineageParts.join(" → ") : "";
       rows.forEach((rowDef, rowIndex) => {
         const tr = el("tr", { class: rowDef.input ? "" : "material-calc" });
         if (rowIndex === 0) {
@@ -6562,27 +6649,10 @@
             class: "material-sticky material-product",
             rowspan: String(rows.length)
           });
-          const packValue = Object.prototype.hasOwnProperty.call(state.materialMetaDirty, product.code)
-            ? state.materialMetaDirty[product.code]
-            : (product.pack_qty || 0);
-          const packInput = el("input", {
-            class: "material-pack",
-            type: "number",
-            step: "1",
-            value: packValue === "" || packValue == null ? "" : String(packValue)
-          });
-          packInput.addEventListener("input", () => {
-            state.materialMetaDirty[product.code] = packInput.value === "" ? 0 : Number(packInput.value || 0);
-            packInput.classList.add("is-dirty");
-            renderCommand();
-            renderStatus();
-          });
           productCell.append(
-            el("div", {}, product.code || ""),
-            el("div", {}, product.name || ""),
-            lineage ? el("div", { style: "font-weight:500;color:#5a6f82;font-size:11px;" }, lineage) : null,
-            el("div", { style: "margin-top:4px;font-weight:500;" }, "출하수량 "),
-            packInput
+            el("div", {}, blankNull(product.code)),
+            el("div", {}, blankNull(product.name)),
+            lineage ? el("div", { style: "font-weight:500;color:#5a6f82;font-size:11px;" }, lineage) : null
           );
           tr.append(productCell);
         }
@@ -6889,7 +6959,8 @@
     if (isMaterialsView()) return "프로젝트별 소재 입출고";
     if (isPsiView()) return "프로젝트별 PSI";
     if (isSmdQualityView()) return "SMD 양품관리";
-    return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정", smd: "SMD" }[state.module];
+    if (state.module === "closing") return "월별 마감";
+    return { orders: "발주 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정", smd: "SMD", closing: "마감" }[state.module];
   }
   function detailCaption() {
     if (state.module === "sales") {
@@ -6903,7 +6974,8 @@
     if (isMaterialsView()) return "소재관리";
     if (isPsiView()) return "PSI 관리";
     if (isSmdQualityView()) return "양품관리";
-    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보", smd: "SMD" }[state.module];
+    if (state.module === "closing") return "마감";
+    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보", smd: "SMD", closing: "마감" }[state.module];
   }
   function lineCaption() {
     if (state.module === "products" && state.productView === "bom") return "BOM 자재";

@@ -44,15 +44,26 @@ def company_public(row: Company) -> dict:
     return {"code": row.code, "name": row.name, "use": row.use_status}
 
 
+def _blank_if_null(value: str | None) -> str:
+    """DB/엑셀에서 들어온 NULL·빈값을 공백으로 통일한다."""
+    text = (value or "").strip()
+    if not text or text.upper() == "NULL":
+        return ""
+    return text
+
+
 def product_public(row: Product, company: Company, *, bom_lines: int = 0, lineage: list[str] | None = None) -> dict:
+    prev_code = _blank_if_null(row.prev_code)
+    name = _blank_if_null(row.name)
+    project = _blank_if_null(row.project)
     return {
         "code": row.code,
-        "name": row.name,
+        "name": name,
         "company": company.name,
         "companyCode": company.code,
-        "project": row.project or "",
-        "prev_code": row.prev_code or "",
-        "lineage": lineage or ([row.prev_code, row.code] if row.prev_code else [row.code]),
+        "project": project,
+        "prev_code": prev_code,
+        "lineage": lineage or ([prev_code, row.code] if prev_code else [row.code]),
         "unit": row.unit or "EA",
         "note": row.note or "",
         "use": row.use_status,
@@ -64,13 +75,13 @@ def product_lineage(db: Session, row: Product) -> list[str]:
     """설변 계보: 최초 → … → 직전 → 현재."""
     chain = [row.code]
     seen = {row.code.upper()}
-    current = (row.prev_code or "").strip().upper()
+    current = _blank_if_null(row.prev_code).upper()
     guard = 0
     while current and current not in seen and guard < 30:
         seen.add(current)
         chain.insert(0, current)
         parent = db.scalar(select(Product).where(Product.code == current))
-        current = (parent.prev_code or "").strip().upper() if parent else ""
+        current = _blank_if_null(parent.prev_code if parent else "").upper()
         guard += 1
     return chain
 
@@ -140,7 +151,8 @@ def apply_product(db: Session, row: Product, body: ProductBody, *, code: str | N
         raise AppError("invalid_name", "제품명을 입력하세요.")
     unit = (body.unit or "EA").strip()[:10] or "EA"
     project = body.project.strip()[:100]
-    prev_code = clean_code(body.prev_code) if (body.prev_code or "").strip() else ""
+    raw_prev = _blank_if_null(body.prev_code)
+    prev_code = clean_code(raw_prev) if raw_prev else ""
     if prev_code:
         if prev_code == (code or row.code):
             raise AppError("invalid_prev", "원제품코드는 자기 자신일 수 없습니다.")
