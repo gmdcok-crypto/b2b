@@ -6123,13 +6123,6 @@
       .catch((error) => toast(error.message || "BEV3 동기화에 실패했습니다."));
   }
 
-  function formatPsiUsageList(rows) {
-    return (rows || [])
-      .map((row) => (row.ref_key || "") + (row.qty_per != null ? "×" + row.qty_per : ""))
-      .filter(Boolean)
-      .join(", ");
-  }
-
   function buildPsiStTables(board) {
     const stTables = board.st_tables || [];
     const goodTables = board.good_tables || [];
@@ -6221,11 +6214,6 @@
     const tbody = el("tbody");
     items.forEach((item) => {
       recalcPsiStock(item, days, template);
-      const used = (item.products_used || [])
-        .map((p) => (p.product_code || "") + (p.qty_per ? "×" + p.qty_per : ""))
-        .join(", ");
-      const goodMap = formatPsiUsageList(item.good_usages);
-      const defectMap = formatPsiUsageList(item.defect_usages);
       rows.forEach((rowDef, rowIndex) => {
         const tr = el("tr", { class: rowDef.input ? "" : "material-calc" });
         if (rowIndex === 0) {
@@ -6253,9 +6241,6 @@
             el("div", {}, item.part_no || ""),
             el("div", {}, item.vendor_name || ""),
             el("div", {}, item.spec || ""),
-            goodMap ? el("div", { style: "font-weight:500;color:#5a6f82;font-size:11px;" }, "양품 " + goodMap) : null,
-            defectMap ? el("div", { style: "font-weight:500;color:#8a4b2a;font-size:11px;" }, "불량ST " + defectMap) : null,
-            used && !goodMap ? el("div", { style: "font-weight:500;color:#5a6f82;font-size:11px;" }, "사용제품 " + used) : null,
             el("div", { style: "margin-top:4px;font-weight:500;" }, "기초재고 "),
             openingInput
           );
