@@ -5914,9 +5914,12 @@
   }
 
   function applyMaterialWeekRange(weekOffset, spanDays) {
-    const start = mondayOf(today);
-    start.setDate(start.getDate() + (Number(weekOffset) || 0) * 7);
-    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    const monday = mondayOf(today);
+    monday.setDate(monday.getDate() + (Number(weekOffset) || 0) * 7);
+    // 영업팀 출하(월) 직전 5일 조립계획이 보이도록 시작일을 5일 앞당김
+    const start = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate());
+    start.setDate(start.getDate() - 5);
+    const end = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate());
     end.setDate(end.getDate() + (spanDays == null ? 6 : Number(spanDays)));
     state.materialFrom = formatIsoDate(start);
     state.materialTo = formatIsoDate(end);
@@ -6015,7 +6018,8 @@
         renderStatus();
         if (announce) {
           const ediNote = body.edi_synced_cells ? " · EDI출하 " + body.edi_synced_cells + "칸" : "";
-          toast((body.project || project) + " · 제품 " + ((body.products || []).length) + "건" + ediNote);
+          const planNote = body.assembly_plan_synced_cells ? " · 발주배분 " + body.assembly_plan_synced_cells + "칸" : "";
+          toast((body.project || project) + " · 제품 " + ((body.products || []).length) + "건" + ediNote + planNote);
         }
       })
       .catch((error) => {
