@@ -162,14 +162,14 @@ def _assembly_qty_per_day(ship_qty: float) -> float:
 
 
 def _calc_assembly_plan_from_sales(values: dict[str, dict[str, float]], days: list[str]) -> dict[str, float]:
-    """출하수량일 D → D-5…D-1에 (출하÷5) 반올림값을 균등 배분."""
+    """출하수량일 D → D…D+4(날짜 포함 이후 5일)에 (출하÷5) 반올림값을 균등 배분."""
     ships = values.get("ship_qty") or {}
     result: dict[str, float] = {}
     for day_key in days:
         day = date.fromisoformat(day_key)
         total = 0.0
-        for offset in range(1, 6):
-            ship_key = (day + timedelta(days=offset)).isoformat()
+        for offset in range(0, 5):
+            ship_key = (day - timedelta(days=offset)).isoformat()
             total += _assembly_qty_per_day(float(ships.get(ship_key) or 0))
         if total:
             result[day_key] = total
@@ -359,14 +359,14 @@ def sync_assembly_plan_from_ship(
     tips: list[Product],
     sales_by_tip: dict[str, dict[str, float]] | None = None,
 ) -> int:
-    """출하수량 직전 5일에 (출하÷5) 반올림값을 조립계획(발주)으로 균등 배분·저장한다."""
+    """출하수량 날짜 포함 이후 4일, 총 5일에 (출하÷5) 반올림값을 조립계획(발주)으로 균등 배분·저장한다."""
     project_name = (project or "").strip()
     tip_codes = [tip.code for tip in tips if tip.code]
     if not project_name or not tip_codes:
         return 0
 
-    ship_start = start
-    ship_end = end + timedelta(days=5)
+    ship_start = start - timedelta(days=4)
+    ship_end = end
     if sales_by_tip is None:
         ships = db.scalars(
             select(MaterialEntry).where(
@@ -388,14 +388,17 @@ def sync_assembly_plan_from_ship(
             if part == 0:
                 continue
             ship_day = date.fromisoformat(day_key)
-            for offset in range(1, 6):
-                plan_day = ship_day - timedelta(days=offset)
+            for offset in range(0, 5):
+                plan_day = ship_day + timedelta(days=offset)
                 key = (tip_code, plan_day.isoformat())
                 desired[key] = float(desired.get(key) or 0) + part
 
     managed: set[tuple[str, str]] = set(desired.keys())
     for tip_code in tip_codes:
         for monday in _iter_mondays(ship_start, ship_end):
+            for offset in range(0, 5):
+                managed.add((tip_code, (monday + timedelta(days=offset)).isoformat()))
+            # 예전 출하일 이전 배분 칸 정리
             for offset in range(1, 6):
                 managed.add((tip_code, (monday - timedelta(days=offset)).isoformat()))
 
@@ -563,9 +566,9 @@ def material_board(
     days = _day_list(start, end)
     day_keys = [day.isoformat() for day in days]
     tips = tip_products_for_project(db, project_name)
-    # 영업 주차별 수주 → 출하수량(해당 주 월요일) → 직전 5일 조립계획 배분
-    ship_sync_end = end + timedelta(days=5)
-    edi_synced, ship_map = sync_ship_qty_from_edi(db, project_name, start, ship_sync_end, tips)
+    # 주차별 날짜(월)는 그 주 시작. 출하수량일 포함 이후 5일에 조립계획을 배분한다.
+    ship_sync_start = start - timedelta(days=4)
+    edi_synced, ship_map = sync_ship_qty_from_edi(db, project_name, ship_sync_start, end, tips)
     db.flush()
     plan_synced = sync_assembly_plan_from_ship(
         db, project_name, start, end, tips, sales_by_tip=ship_map
@@ -579,12 +582,12 @@ def material_board(
             select(MaterialProductMeta).where(MaterialProductMeta.project == project_name)
         ).all()
     }
-    # 출하 end+5·발주 start-5까지 읽어 보드 날짜의 조립계획 계산에 사용
+    # 보드 시작 직전 출하가 이후 5일 배분에 쓰이므로 start-4부터 읽는다.
     entries = db.scalars(
         select(MaterialEntry).where(
             MaterialEntry.project == project_name,
-            MaterialEntry.day >= start - timedelta(days=5),
-            MaterialEntry.day <= end + timedelta(days=5),
+            MaterialEntry.day >= start - timedelta(days=4),
+            MaterialEntry.day <= end + timedelta(days=4),
         )
     ).all()
     by_product: dict[str, dict[str, dict[str, float]]] = {}

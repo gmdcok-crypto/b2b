@@ -5917,9 +5917,8 @@
   function applyMaterialWeekRange(weekOffset, spanDays) {
     const monday = mondayOf(today);
     monday.setDate(monday.getDate() + (Number(weekOffset) || 0) * 7);
-    // 영업팀 출하(월) 직전 5일 조립계획이 보이도록 시작일을 5일 앞당김
+    // 주차별 날짜(월)부터 이후 5일 배분이 보이도록 그 월요일부터 시작
     const start = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate());
-    start.setDate(start.getDate() - 5);
     const end = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate());
     end.setDate(end.getDate() + (spanDays == null ? 6 : Number(spanDays)));
     state.materialFrom = formatIsoDate(start);
