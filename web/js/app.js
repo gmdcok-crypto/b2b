@@ -4138,13 +4138,10 @@
       byVendor[vendor].items.push({
         code: line.code || "",
         name: poItemName(line.code) || line.name || "",
-        kinds: ["발주", "입고"].map((kind) => ({
-          kind: kind,
-          values: days.map((iso) => {
-            const qty = Number(poCellQty(line.code, kind, iso) || 0);
-            return Number.isFinite(qty) ? qty : 0;
-          })
-        }))
+        values: days.map((iso) => {
+          const qty = Number(poCellQty(line.code, "발주", iso) || 0);
+          return Number.isFinite(qty) ? qty : 0;
+        })
       });
     });
     return groups;
@@ -4162,7 +4159,7 @@
     month.append(el("div", { class: "num" }, String(start.getMonth() + 1)), el("div", { class: "unit" }, "월"));
     const title = el("td", { class: "title-wrap" });
     title.append(el("div", { class: "doc-title" }, "구매발주서"), el("div", { class: "doc-vendor" }, group.vendor || ""));
-    const signParts = [el("div", { class: "lab" }, el("div", {}, "결"), el("div", {}, "재"))];
+    const signParts = [el("div", { class: "lab" }, el("div", { class: "ch1" }, "결"), el("div", { class: "ch2" }, "재"))];
     ["작성", "검토", "승인"].forEach((label, index) => {
       signParts.push(
         el("div", { class: "stack s" + (index + 1) }, el("div", { class: "role" }, label), el("div", { class: "blank" }))
@@ -4185,23 +4182,18 @@
     grid.append(el("thead", {}, head));
     const body = el("tbody");
     group.items.forEach((item, itemIndex) => {
-      item.kinds.forEach((kindRow, kindIndex) => {
-        const tr = el("tr");
-        if (kindIndex === 0) {
-          tr.append(el("td", { class: "seq", rowspan: "2" }, String(itemIndex + 1)));
-          tr.append(el("td", { class: "code", rowspan: "2" }, item.code));
-          tr.append(el("td", { class: "name", rowspan: "2" }, item.name));
-        }
-        kindRow.values.forEach((qty, dayIndex) => {
-          const off = isKoreaRedDay(days[dayIndex]);
-          tr.append(el("td", { class: "qty" + (off ? " off" : "") }, qty ? poQtyText(qty) : ""));
-        });
-        const total = kindRow.values.reduce((sum, qty) => sum + qty, 0);
-        const hot = kindRow.kind === "발주" && total ? " hot" : "";
-        tr.append(el("td", { class: "sum" + hot }, total ? poQtyText(total) : ""));
-        tr.append(el("td", { class: "note" }, kindRow.kind));
-        body.append(tr);
+      const tr = el("tr");
+      tr.append(el("td", { class: "seq" }, String(itemIndex + 1)));
+      tr.append(el("td", { class: "code" }, item.code));
+      tr.append(el("td", { class: "name" }, item.name));
+      item.values.forEach((qty, dayIndex) => {
+        const off = isKoreaRedDay(days[dayIndex]);
+        tr.append(el("td", { class: "qty" + (off ? " off" : "") }, qty ? poQtyText(qty) : ""));
       });
+      const total = item.values.reduce((sum, qty) => sum + qty, 0);
+      tr.append(el("td", { class: "sum" + (total ? " hot" : "") }, total ? poQtyText(total) : ""));
+      tr.append(el("td", { class: "note" }, ""));
+      body.append(tr);
     });
     grid.append(body);
     const notes = el("div", {}, [
@@ -4231,6 +4223,19 @@
     if (Math.abs(delta) < 0.01) return;
     const current = parseFloat(window.getComputedStyle(sign).marginLeft) || 0;
     sign.style.marginLeft = (current - delta) + "px";
+  }
+
+  function grayscaleCanvas(canvas) {
+    const ctx = canvas.getContext("2d");
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = image.data;
+    for (let index = 0; index < data.length; index += 4) {
+      const gray = Math.round(data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114);
+      data[index] = gray;
+      data[index + 1] = gray;
+      data[index + 2] = gray;
+    }
+    ctx.putImageData(image, 0, 0);
   }
 
   function addCanvasToPdf(pdf, canvas) {
@@ -4275,6 +4280,7 @@
           host.replaceChildren(buildPoPdfPage(groups[index], days));
           snapPoPdfSign(host.firstChild);
           const canvas = await window.html2canvas(host.firstChild, { scale: 2, backgroundColor: "#ffffff" });
+          grayscaleCanvas(canvas);
           if (index > 0) pdf.addPage();
           addCanvasToPdf(pdf, canvas);
         }
