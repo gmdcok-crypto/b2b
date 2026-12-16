@@ -3,6 +3,7 @@
 from app.models.buyer import BuyerAccount
 from app.models.catalog import AuditLog, Item, ItemGroup, Order, OrderLine, Price, PriceAttachment, PriceHistory
 from app.models.material import MaterialEntry, MaterialProductMeta
+from app.models.po_sheet import PoSheetEntry
 from app.models.product import Bom, BomLine, Company, Product
 from app.models.psi import PsiEntry, PsiItem, PsiItemExclusion, PsiItemUsage
 from app.models.smd import SmdEntry
@@ -27,6 +28,7 @@ __all__ = [
     "MaterialProductMeta",
     "Order",
     "OrderLine",
+    "PoSheetEntry",
     "Price",
     "PriceAttachment",
     "PriceHistory",

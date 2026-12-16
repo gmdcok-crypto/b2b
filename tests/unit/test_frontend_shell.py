@@ -15,6 +15,10 @@ def test_netlify_shell_uses_relative_assets() -> None:
     assert (ROOT / "web" / "manifest-supplier.webmanifest").is_file()
     assert "b2bpart.netlify.app" in (ROOT / "web" / "js" / "app.js").read_text(encoding="utf-8")
     assert "url_for" not in html
+    js = (ROOT / "web" / "js" / "app.js").read_text(encoding="utf-8")
+    assert "po-sheet-202610.json" not in js
+    assert "/po-sheet" in js
+    assert not (ROOT / "web" / "data" / "po-sheet-202610.json").exists()
     assert (ROOT / "web" / "css" / "app.css").is_file()
     assert (ROOT / "web" / "js" / "app.js").is_file()
     assert (ROOT / "netlify.toml").is_file()

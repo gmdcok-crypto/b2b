@@ -876,6 +876,18 @@ html.boot .app { visibility: hidden; }
   text-overflow: ellipsis;
   box-shadow: 4px 0 6px rgba(18, 50, 77, 0.08);
 }
+.grid.po-sheet th.po-day { min-width: 48px; }
+.grid.po-sheet td.po-day { padding: 0; }
+.grid.po-sheet td.po-day input {
+  width: 54px;
+  height: 22px;
+  border: 0;
+  background: #fffdf6;
+  text-align: right;
+  font: inherit;
+  padding: 0 3px;
+}
+.grid.po-sheet td.po-day input.is-dirty { background: #fff8e6; }
 .grid.po-sheet td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .grid.po-sheet td.po-total { font-weight: 700; background: #fff8e8; }
 .grid.po-sheet tr.po-in td { background: #f4f8fc; }
