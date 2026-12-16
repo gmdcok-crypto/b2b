@@ -387,7 +387,7 @@
             run: savePoQuantities
           },
           "|",
-          { label: "인쇄", enable: () => (state.poLines || []).length > 0, run: printCurrent }
+          { label: "PDF", enable: () => (state.poLines || []).length > 0, run: savePoFormPdf }
         ];
       }
       if (isPoItemsView()) {
@@ -4105,17 +4105,187 @@
     renderPendingSignals();
   }
 
+  function poPdfAsset(file) {
+    const script = document.querySelector("script[src*='app.js']");
+    const src = script && script.src ? script.src : location.origin + "/js/app.js";
+    return new URL("vendor/" + file, src).href;
+  }
+
+  function loadPoPdfLibs() {
+    function load(src, ready) {
+      if (ready()) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.onload = () => (ready() ? resolve() : reject(new Error("PDF 라이브러리를 불러오지 못했습니다.")));
+        script.onerror = () => reject(new Error("PDF 라이브러리를 불러오지 못했습니다."));
+        document.head.appendChild(script);
+      });
+    }
+    return load(poPdfAsset("html2canvas.min.js"), () => typeof window.html2canvas === "function")
+      .then(() => load(poPdfAsset("jspdf.umd.min.js"), () => window.jspdf && window.jspdf.jsPDF));
+  }
+
+  function poPdfGroups(days) {
+    const groups = [];
+    const byVendor = {};
+    filteredPoRows().forEach((line) => {
+      const vendor = line.vendor || "";
+      if (!byVendor[vendor]) {
+        byVendor[vendor] = { vendor: vendor, items: [] };
+        groups.push(byVendor[vendor]);
+      }
+      byVendor[vendor].items.push({
+        code: line.code || "",
+        name: poItemName(line.code) || line.name || "",
+        kinds: ["발주", "입고"].map((kind) => ({
+          kind: kind,
+          values: days.map((iso) => {
+            const qty = Number(poCellQty(line.code, kind, iso) || 0);
+            return Number.isFinite(qty) ? qty : 0;
+          })
+        }))
+      });
+    });
+    return groups;
+  }
+
+  function poPdfKoreanDate(dateObj) {
+    return dateObj.getFullYear() + "년 " + (dateObj.getMonth() + 1) + "월 " + dateObj.getDate() + "일";
+  }
+
+  function buildPoPdfPage(group, days) {
+    const start = parseBoardDay(state.poFrom) || today;
+    const page = el("section", { class: "po-pdf-page" });
+    const top = el("table", { class: "po-pdf-top" });
+    const month = el("td", { class: "month" });
+    month.append(el("div", { class: "num" }, String(start.getMonth() + 1)), el("div", { class: "unit" }, "월"));
+    const title = el("td", { class: "title-wrap" });
+    title.append(el("div", { class: "doc-title" }, "구매발주서"), el("div", { class: "doc-vendor" }, group.vendor || ""));
+    const sign = el("table", { class: "po-pdf-sign" });
+    sign.append(
+      el("tr", {}, [
+        el("th", { class: "lab", rowspan: "2" }, "결재"),
+        el("th", { class: "role" }, "작성"),
+        el("th", { class: "role" }, "검토"),
+        el("th", { class: "role" }, "승인")
+      ]),
+      el("tr", {}, [el("td", { class: "blank" }), el("td", { class: "blank" }), el("td", { class: "blank" })])
+    );
+    top.append(el("tr", {}, [month, title, el("td", { class: "sign-cell" }, sign)]));
+    const meta = el("table", { class: "po-pdf-meta" });
+    meta.append(
+      el("tr", {}, [el("th", {}, "수신"), el("td", {}, group.vendor || ""), el("td", {}, "")]),
+      el("tr", {}, [el("th", {}, "발신"), el("td", {}, "지에스테크"), el("td", {}, "배종완 차장 : 010-8908-7909")])
+    );
+    const grid = el("table", { class: "po-pdf-grid" });
+    const head = el("tr");
+    head.append(el("th", { class: "seq" }, "순번"), el("th", { class: "code" }, "품번"), el("th", { class: "name" }, "품명"));
+    days.forEach((iso) => {
+      head.append(el("th", { class: "day" + (isKoreaRedDay(iso) ? " off" : "") }, poDayLabel(iso, days)));
+    });
+    head.append(el("th", { class: "sum" }, "발주 누계"), el("th", { class: "note" }, "비고"));
+    grid.append(el("thead", {}, head));
+    const body = el("tbody");
+    group.items.forEach((item, itemIndex) => {
+      item.kinds.forEach((kindRow, kindIndex) => {
+        const tr = el("tr");
+        if (kindIndex === 0) {
+          tr.append(el("td", { class: "seq", rowspan: "2" }, String(itemIndex + 1)));
+          tr.append(el("td", { class: "code", rowspan: "2" }, item.code));
+          tr.append(el("td", { class: "name", rowspan: "2" }, item.name));
+        }
+        kindRow.values.forEach((qty, dayIndex) => {
+          const off = isKoreaRedDay(days[dayIndex]);
+          tr.append(el("td", { class: "qty" + (off ? " off" : "") }, qty ? poQtyText(qty) : ""));
+        });
+        const total = kindRow.values.reduce((sum, qty) => sum + qty, 0);
+        const hot = kindRow.kind === "발주" && total ? " hot" : "";
+        tr.append(el("td", { class: "sum" + hot }, total ? poQtyText(total) : ""));
+        tr.append(el("td", { class: "note" }, kindRow.kind));
+        body.append(tr);
+      });
+    });
+    grid.append(body);
+    const notes = el("div", {}, [
+      el("div", {}, "*참조"),
+      el("div", {}, "1. 상기 발주는 당사 생산계획 및 OEM사에 따라 변경될 수 있습니다."),
+      el("div", {}, "2. 월 (예상)발주와 (확정)발주 수량의 차이가 있을 수 있으니 주기적인 재고확인 바랍니다."),
+      el("div", {}, "3. 당사 사정에 따라 발주변경을 대비하여, 최소 3일분 이상의 안전재고를 확보 바랍니다."),
+      el("div", {}, "4. 상기 발주서 검토 후 조정 필요 시, 1일 이내 회신바랍니다.")
+    ]);
+    const confirm = el("div", {}, [
+      el("div", {}, "*상기 발주서 내용으로 입고함에 문제가 없음을 확인함."),
+      el("div", {}, "확인자 : (서명)"),
+      el("div", { style: "margin-top:8px" }, "상기 내용 확인 및 서명 후 당사로 재 회신 바랍니다."),
+      el("div", {}, "<지엠에스이모빌리티(주)> Fax: 055)055-586-5114")
+    ]);
+    const foot = el("table", { class: "po-pdf-foot" });
+    foot.append(el("tr", {}, [el("td", { class: "notes" }, notes), el("td", { class: "confirm" }, confirm)]));
+    page.append(top, meta, el("div", { class: "po-pdf-date" }, "발주일자: " + poPdfKoreanDate(today)), grid, foot);
+    return page;
+  }
+
+  function addCanvasToPdf(pdf, canvas) {
+    const margin = 6;
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
+    const imgW = pageW - margin * 2;
+    const pxPerMm = canvas.width / imgW;
+    const pagePx = Math.max(1, Math.floor((pageH - margin * 2) * pxPerMm));
+    let offset = 0;
+    let first = true;
+    while (offset < canvas.height) {
+      const sliceH = Math.min(pagePx, canvas.height - offset);
+      const slice = document.createElement("canvas");
+      slice.width = canvas.width;
+      slice.height = sliceH;
+      slice.getContext("2d").drawImage(canvas, 0, offset, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
+      if (!first) pdf.addPage();
+      first = false;
+      pdf.addImage(slice.toDataURL("image/jpeg", 0.92), "JPEG", margin, margin, imgW, sliceH / pxPerMm);
+      offset += sliceH;
+    }
+  }
+
+  function savePoFormPdf() {
+    if (state.poPdfBusy) return;
+    ensurePoRange();
+    const days = poRangeDays();
+    const groups = poPdfGroups(days);
+    if (!days.length || !groups.length) {
+      toast("PDF로 저장할 발주 내용이 없습니다.");
+      return;
+    }
+    state.poPdfBusy = true;
+    toast("PDF를 만들고 있습니다.");
+    const host = el("div", { class: "po-pdf-host" });
+    document.body.appendChild(host);
+    loadPoPdfLibs()
+      .then(async () => {
+        const pdf = new window.jspdf.jsPDF({ orientation: "l", unit: "mm", format: "a3" });
+        for (let index = 0; index < groups.length; index += 1) {
+          host.replaceChildren(buildPoPdfPage(groups[index], days));
+          const canvas = await window.html2canvas(host.firstChild, { scale: 2, backgroundColor: "#ffffff" });
+          if (index > 0) pdf.addPage();
+          addCanvasToPdf(pdf, canvas);
+        }
+        pdf.save("구매발주서_" + state.poFrom + "_" + state.poTo + ".pdf");
+        toast("구매발주서 PDF를 저장했습니다.");
+      })
+      .catch((err) => toast((err && err.message) || "PDF를 만들지 못했습니다."))
+      .then(() => {
+        state.poPdfBusy = false;
+        if (host.parentNode) host.parentNode.removeChild(host);
+      });
+  }
+
   function printCurrent() {
     const root = $("print-root");
     root.className = "print-root";
     root.replaceChildren();
     if (isPoFormView()) {
-      ensurePoRange();
-      const rows = poGridRows();
-      root.append(el("h1", {}, poRangeTitle()));
-      root.append(el("div", { class: "print-meta" }, el("span", {}, "품목 " + filteredPoRows().length + " · 발주/입고")));
-      root.append(buildPoSheetTable(rows, poRangeDays(), false));
-      window.print();
+      savePoFormPdf();
       return;
     }
     if (isPoItemsView()) {
