@@ -1909,6 +1909,7 @@
           { label: "No", width: "36px", align: "num", render: (_row, index) => String(index + 1) },
           { label: "자재코드", width: "140px", render: (row, index) => lineCell(row, index, "code", edit) },
           { label: "자재명", render: (row, index) => lineCell(row, index, "name", edit) },
+          { label: "협력사", width: "140px", render: (row) => materialVendorName(row.code) },
           { label: "단위", width: "42px", render: (row) => row.unit || "EA" },
           {
             key: "qty_per",
@@ -3190,6 +3191,23 @@
         toast(creating ? "제품을 등록했습니다." : "제품을 수정했습니다.");
       })
       .catch((error) => toast(error.message || "제품을 저장하지 못했습니다."));
+  }
+
+  function materialVendorName(code) {
+    const key = normalizeItemCode(code);
+    if (!key) return "";
+    const ranks = { "적용중": 0, "검토완료": 1, "승인대기": 2, "작성": 3 };
+    const matches = (data.prices || []).filter((price) =>
+      !price.draft &&
+      normalizeItemCode(price.code) === key &&
+      Object.prototype.hasOwnProperty.call(ranks, price.status)
+    );
+    matches.sort((a, b) => {
+      const rank = ranks[a.status] - ranks[b.status];
+      if (rank) return rank;
+      return String(b.from || "").localeCompare(String(a.from || ""));
+    });
+    return matches.length ? (matches[0].vendor || "") : "";
   }
 
   function productBomLines(product) {
