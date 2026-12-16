@@ -4260,6 +4260,24 @@
     }
   }
 
+  function showPoPdfPreview(pdf) {
+    const url = pdf.output("bloburl");
+    const old = document.querySelector(".po-pdf-preview");
+    if (old) {
+      if (old.dataset.url) URL.revokeObjectURL(old.dataset.url);
+      old.remove();
+    }
+    const close = el("button", { type: "button", class: "po-pdf-close" }, "닫기");
+    const frame = el("iframe", { class: "po-pdf-frame", src: url, title: "구매발주서" });
+    const wrap = el("div", { class: "po-pdf-preview" }, close, frame);
+    wrap.dataset.url = url;
+    close.addEventListener("click", () => {
+      URL.revokeObjectURL(url);
+      wrap.remove();
+    });
+    document.body.appendChild(wrap);
+  }
+
   function savePoFormPdf() {
     if (state.poPdfBusy) return;
     ensurePoRange();
@@ -4284,7 +4302,9 @@
           if (index > 0) pdf.addPage();
           addCanvasToPdf(pdf, canvas);
         }
-        pdf.save("구매발주서_" + state.poFrom + "_" + state.poTo + ".pdf");
+        const filename = "구매발주서_" + state.poFrom + "_" + state.poTo + ".pdf";
+        pdf.save(filename);
+        showPoPdfPreview(pdf);
         toast("구매발주서 PDF를 저장했습니다.");
       })
       .catch((err) => toast((err && err.message) || "PDF를 만들지 못했습니다."))
