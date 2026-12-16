@@ -29,7 +29,7 @@ router = APIRouter(tags=["materials"])
 # BEV3 외주가공 시트에 맞춘 기본 행 템플릿
 MATERIAL_ROWS: list[dict] = [
     {"key": "ship_qty", "label": "출하수량", "input": False, "calc": "edi"},
-    {"key": "assembly_plan", "label": "조립계획(발주)", "input": False, "calc": "from_ship_qty"},
+    {"key": "assembly_plan", "label": "조립계획(발주)", "input": True},
     {"key": "transfer_out", "label": "본공장 → 외주", "input": True},
     {"key": "return_good", "label": "외주 → 공장 양품", "input": True},
     {"key": "return_defect", "label": "외주 → 공장 불량", "input": True},
@@ -161,25 +161,9 @@ def _assembly_qty_per_day(ship_qty: float) -> float:
     return float(int(qty / 5.0 + 0.5))
 
 
-def _calc_assembly_plan_from_sales(values: dict[str, dict[str, float]], days: list[str]) -> dict[str, float]:
-    """출하수량일 D → D…D+4(날짜 포함 이후 5일)에 (출하÷5) 반올림값을 균등 배분."""
-    ships = values.get("ship_qty") or {}
-    result: dict[str, float] = {}
-    for day_key in days:
-        day = date.fromisoformat(day_key)
-        total = 0.0
-        for offset in range(0, 5):
-            ship_key = (day - timedelta(days=offset)).isoformat()
-            total += _assembly_qty_per_day(float(ships.get(ship_key) or 0))
-        if total:
-            result[day_key] = total
-    return result
-
-
 def _apply_calcs(values: dict[str, dict[str, float]], days: list[str]) -> dict[str, dict[str, float]]:
     out = {key: dict(day_map) for key, day_map in values.items()}
     out["vendor_stock"] = _calc_vendor_stock(out, days)
-    out["assembly_plan"] = _calc_assembly_plan_from_sales(out, days)
     return out
 
 
@@ -339,18 +323,6 @@ def sync_ship_qty_from_edi(
     return changed, desired
 
 
-def _iter_mondays(start: date, end: date):
-    """start~end 구간의 월요일."""
-    if end < start:
-        return
-    cur = start - timedelta(days=start.weekday())
-    if cur < start:
-        cur += timedelta(days=7)
-    while cur <= end:
-        yield cur
-        cur += timedelta(days=7)
-
-
 def sync_assembly_plan_from_ship(
     db: Session,
     project: str,
@@ -359,7 +331,7 @@ def sync_assembly_plan_from_ship(
     tips: list[Product],
     sales_by_tip: dict[str, dict[str, float]] | None = None,
 ) -> int:
-    """출하수량 날짜 포함 이후 4일, 총 5일에 (출하÷5) 반올림값을 조립계획(발주)으로 균등 배분·저장한다."""
+    """비어 있는 조립계획만 출하일 포함 이후 5일로 채운다. 이미 있는 값은 수정값으로 유지한다."""
     project_name = (project or "").strip()
     tip_codes = [tip.code for tip in tips if tip.code]
     if not project_name or not tip_codes:
@@ -393,25 +365,28 @@ def sync_assembly_plan_from_ship(
                 key = (tip_code, plan_day.isoformat())
                 desired[key] = float(desired.get(key) or 0) + part
 
-    managed: set[tuple[str, str]] = set(desired.keys())
-    for tip_code in tip_codes:
-        for monday in _iter_mondays(ship_start, ship_end):
-            for offset in range(0, 5):
-                managed.add((tip_code, (monday + timedelta(days=offset)).isoformat()))
-            # 예전 출하일 이전 배분 칸 정리
-            for offset in range(1, 6):
-                managed.add((tip_code, (monday - timedelta(days=offset)).isoformat()))
+    existing = db.scalars(
+        select(MaterialEntry).where(
+            MaterialEntry.project == project_name,
+            MaterialEntry.product_code.in_(tip_codes),
+            MaterialEntry.row_key == "assembly_plan",
+            MaterialEntry.day >= ship_start,
+            MaterialEntry.day <= end + timedelta(days=4),
+        )
+    ).all()
+    existing_keys = {(row.product_code, row.day.isoformat()) for row in existing}
 
     changed = 0
-    for tip_code, day_key in managed:
-        qty = float(desired.get((tip_code, day_key)) or 0)
+    for tip_code, day_key in desired:
+        if (tip_code, day_key) in existing_keys:
+            continue
         if _upsert_material_entry(
             db,
             project=project_name,
             product_code=tip_code,
             row_key="assembly_plan",
             day=date.fromisoformat(day_key),
-            qty=qty,
+            qty=float(desired[(tip_code, day_key)] or 0),
         ):
             changed += 1
     return changed
@@ -670,8 +645,9 @@ def save_material_cells(
                 MaterialEntry.day == day,
             )
         )
+        keep_zero = row_key == "assembly_plan"
         if row is None:
-            if qty == 0:
+            if qty == 0 and not keep_zero:
                 continue
             db.add(
                 MaterialEntry(
@@ -683,7 +659,7 @@ def save_material_cells(
                 )
             )
         else:
-            if qty == 0:
+            if qty == 0 and not keep_zero:
                 db.delete(row)
             else:
                 row.qty = qty
