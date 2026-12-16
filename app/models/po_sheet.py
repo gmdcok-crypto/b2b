@@ -24,6 +24,26 @@ class PoSheetLine(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
+class PoNumber(Base):
+    """발주서 문서 번호. 년월일 8자리와 그날 일련번호 3자리."""
+
+    __tablename__ = "po_numbers"
+    __table_args__ = (
+        UniqueConstraint("issued_on", "seq", name="uq_po_numbers_day_seq"),
+        UniqueConstraint("issued_on", "vendor", "period_from", "period_to", name="uq_po_numbers_doc"),
+        UniqueConstraint("number", name="uq_po_numbers_number"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    issued_on: Mapped[date] = mapped_column(Date)
+    seq: Mapped[int] = mapped_column(Integer)
+    vendor: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    period_from: Mapped[date] = mapped_column(Date)
+    period_to: Mapped[date] = mapped_column(Date)
+    number: Mapped[str] = mapped_column(String(11))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class PoSheetEntry(Base):
     __tablename__ = "po_sheet_entries"
     __table_args__ = (UniqueConstraint("item_code", "kind", "day", name="uq_po_sheet_entries_cell"),)

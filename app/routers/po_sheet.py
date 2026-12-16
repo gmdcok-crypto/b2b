@@ -9,13 +9,14 @@ from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.tokens import require_buyer
 from app.models.catalog import Item
-from app.models.po_sheet import PoSheetEntry, PoSheetLine
+from app.models.po_sheet import PoNumber, PoSheetEntry, PoSheetLine
 from app.routers.suppliers import db_session
 from app.services.audit import actor_name, add_audit, audit_public
 
@@ -44,6 +45,13 @@ class PoLineBody(BaseModel):
 class PoLinesBody(BaseModel):
     lines: list[PoLineBody] = Field(default_factory=list)
     delete_ids: list[int] = Field(default_factory=list)
+
+
+class PoNumbersBody(BaseModel):
+    issued_on: str = ""
+    start: str = ""
+    end: str = ""
+    vendors: list[str] = Field(default_factory=list)
 
 
 def _clip(value: str, limit: int) -> str:
@@ -279,3 +287,127 @@ def save_po_sheet_cells(
     db.commit()
     db.refresh(audit)
     return {"saved": saved, "audit": audit_public(audit)}
+
+
+def format_po_number(issued: date, seq: int) -> str:
+    return f"{issued:%Y%m%d}{seq:03d}"
+
+
+def lookup_po_numbers(db: Session, issued: date, start: date, end: date, vendors: list[str]) -> list[dict]:
+    """이미 발급된 발주번호만 돌려준다. 없는 업체는 새로 만들지 않는다."""
+    found: list[dict] = []
+    seen: list[str] = []
+    for raw in vendors:
+        vendor = _clip(raw, 100)
+        if vendor in seen:
+            continue
+        seen.append(vendor)
+        existing = db.scalar(
+            select(PoNumber).where(
+                PoNumber.issued_on == issued,
+                PoNumber.vendor == vendor,
+                PoNumber.period_from == start,
+                PoNumber.period_to == end,
+            )
+        )
+        if existing is not None:
+            found.append({"vendor": vendor, "number": existing.number})
+    return found
+
+
+def assign_po_numbers(db: Session, issued: date, start: date, end: date, vendors: list[str]) -> list[dict]:
+    """같은 발주일·업체·기간은 같은 번호를 다시 주고, 없으면 그날 다음 일련번호를 매긴다."""
+    assigned: list[dict] = []
+    seen: list[str] = []
+    for raw in vendors:
+        vendor = _clip(raw, 100)
+        if vendor in seen:
+            continue
+        seen.append(vendor)
+        number, created = _one_po_number(db, issued, start, end, vendor)
+        assigned.append({"vendor": vendor, "number": number, "created": created})
+    return assigned
+
+
+def _one_po_number(db: Session, issued: date, start: date, end: date, vendor: str) -> tuple[str, bool]:
+    for _attempt in range(5):
+        existing = db.scalar(
+            select(PoNumber).where(
+                PoNumber.issued_on == issued,
+                PoNumber.vendor == vendor,
+                PoNumber.period_from == start,
+                PoNumber.period_to == end,
+            )
+        )
+        if existing is not None:
+            return existing.number, False
+        current = db.scalar(select(func.max(PoNumber.seq)).where(PoNumber.issued_on == issued))
+        seq = int(current or 0) + 1
+        if seq > 999:
+            raise AppError("po_number_full", "하루 발주번호는 999번까지입니다.")
+        row = PoNumber(
+            issued_on=issued,
+            seq=seq,
+            vendor=vendor,
+            period_from=start,
+            period_to=end,
+            number=format_po_number(issued, seq),
+        )
+        try:
+            with db.begin_nested():
+                db.add(row)
+                db.flush()
+            return row.number, True
+        except IntegrityError:
+            db.expunge(row)
+    raise AppError("po_number_conflict", "발주번호를 만들지 못했습니다. 다시 시도해 주세요.")
+
+
+@router.get("/po-sheet/numbers")
+def get_po_numbers(
+    issued_on: str = Query(default=""),
+    start: str = Query(default=""),
+    end: str = Query(default=""),
+    vendor: list[str] = Query(default_factory=list),
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    require_buyer(authorization)
+    if len(vendor) > 200:
+        raise AppError("too_many", "한 번에 200개 업체까지만 조회할 수 있습니다.")
+    issued = _parse_day(issued_on)
+    first = _parse_day(start)
+    last = _parse_day(end)
+    if last < first:
+        raise AppError("invalid_range", "종료일은 시작일 이후여야 합니다.")
+    return {"numbers": lookup_po_numbers(db, issued, first, last, vendor)}
+
+
+@router.post("/po-sheet/numbers")
+def issue_po_numbers(
+    body: PoNumbersBody,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    if len(body.vendors) > 200:
+        raise AppError("too_many", "한 번에 200개 업체까지만 발주번호를 만들 수 있습니다.")
+    issued = _parse_day(body.issued_on)
+    start = _parse_day(body.start)
+    end = _parse_day(body.end)
+    if end < start:
+        raise AppError("invalid_range", "종료일은 시작일 이후여야 합니다.")
+    assigned = assign_po_numbers(db, issued, start, end, body.vendors)
+    created = [row["number"] for row in assigned if row["created"]]
+    if created:
+        add_audit(
+            db,
+            user=user,
+            action="등록",
+            target="발주번호",
+            after=", ".join(created),
+            note="발주서 발주번호",
+        )
+    db.commit()
+    return {"numbers": [{"vendor": row["vendor"], "number": row["number"]} for row in assigned]}

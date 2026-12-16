@@ -41,6 +41,10 @@
     poLineDirty: {},
     poDirty: {},
     poError: "",
+    poNumbers: {},
+    poNumberMiss: {},
+    poNumberFlight: null,
+    poNumberFailed: "",
     smdView: "quality",
     compareOnlyDiff: false,
     materialProject: "",
@@ -4065,7 +4069,7 @@
         : state.salesView === "projects" ? "프로젝트"
           : state.salesView === "revisions" ? "설변관리" : "입고처";
     }
-    if (isPoFormView()) text = poRangeTitle();
+    if (isPoFormView()) text = poRangeTitle() + poNumberSuffix();
     else if (isPoItemsView()) text = "발주품목";
     tab.replaceChildren(el("span", {}, text));
   }
@@ -4075,7 +4079,7 @@
     const record = selectedRecord();
     const pending = pendingPriceRequests();
     let left = isPoFormView()
-      ? poRangeTitle() + " · " + poGridRows().length + "행"
+      ? poRangeTitle() + poNumberSuffix() + " · " + poGridRows().length + "행"
       : isPoItemsView()
         ? filteredPoRows().length + "건"
         : rows.length + "건";
@@ -4132,9 +4136,10 @@
     filteredPoRows().forEach((line) => {
       const vendor = line.vendor || "";
       if (!byVendor[vendor]) {
-        byVendor[vendor] = { vendor: vendor, items: [] };
+        byVendor[vendor] = { vendor: vendor, items: [], number: "" };
         groups.push(byVendor[vendor]);
       }
+      byVendor[vendor].number = poVendorNumber(vendor);
       byVendor[vendor].items.push({
         code: line.code || "",
         name: poItemName(line.code) || line.name || "",
@@ -4211,7 +4216,14 @@
     ]);
     const foot = el("table", { class: "po-pdf-foot" });
     foot.append(el("tr", {}, [el("td", { class: "notes" }, notes), el("td", { class: "confirm" }, confirm)]));
-    page.append(top, meta, el("div", { class: "po-pdf-date" }, "발주일자: " + poPdfKoreanDate(today)), grid, foot);
+    const issued = el("table", { class: "po-pdf-date" });
+    issued.append(
+      el("tr", {}, [
+        el("td", {}, "발주번호: " + (group.number || poVendorNumber(group.vendor))),
+        el("td", { class: "issued" }, "발주일자: " + poPdfKoreanDate(today))
+      ])
+    );
+    page.append(top, meta, issued, grid, foot);
     return page;
   }
 
@@ -4291,7 +4303,14 @@
     toast("PDF를 만들고 있습니다.");
     const host = el("div", { class: "po-pdf-host" });
     document.body.appendChild(host);
-    loadPoPdfLibs()
+    loadPoNumbers()
+      .then(() => {
+        groups.forEach((group) => {
+          group.number = poVendorNumber(group.vendor);
+        });
+        if (groups.some((group) => !group.number)) throw new Error("발주서 탭에서 저장하면 발주번호가 만들어집니다.");
+        return loadPoPdfLibs();
+      })
       .then(async () => {
         const pdf = new window.jspdf.jsPDF({ orientation: "l", unit: "mm", format: "a3" });
         for (let index = 0; index < groups.length; index += 1) {
@@ -7702,8 +7721,140 @@
     if (meta) {
       const count = state.poLines ? filteredPoRows().length : 0;
       const dirty = Object.keys(state.poDirty).length;
-      meta.textContent = poRangeTitle() + " · 발주/입고" + (days.length ? " · " + days.length + "일" : "") + (count ? " · " + count + "품목" : "") + (dirty ? " · 미저장 " + dirty : "");
+      meta.textContent = poRangeTitle() + poNumberSuffix() + " · 발주/입고" + (days.length ? " · " + days.length + "일" : "") + (count ? " · " + count + "품목" : "") + (dirty ? " · 미저장 " + dirty : "");
     }
+    if (poNumbersNeedLookup()) {
+      loadPoNumbers().then(() => {
+        if (!isPoFormView()) return;
+        paintList();
+        renderStatus();
+        paintTab();
+      }).catch(() => {});
+    }
+  }
+
+  function poNumbersNeedLookup() {
+    const pending = poVendorsInView().filter((vendor) => !poVendorNumber(vendor) && !state.poNumberMiss[poNumberCacheKey(vendor)]);
+    if (!pending.length) return false;
+    const failKey = [state.poFrom, state.poTo, poIssuedOn(), pending.join("\n")].join("|");
+    return state.poNumberFailed !== failKey;
+  }
+
+  function poIssuedOn() {
+    return formatIsoDate(today);
+  }
+
+  function poNumberCacheKey(vendor) {
+    return [poIssuedOn(), state.poFrom || "", state.poTo || "", String(vendor || "").trim()].join("|");
+  }
+
+  function poVendorsInView() {
+    const vendors = [];
+    filteredPoRows().forEach((line) => {
+      const vendor = String(line.vendor || "").trim();
+      if (vendors.indexOf(vendor) < 0) vendors.push(vendor);
+    });
+    return vendors;
+  }
+
+  function poVendorNumber(vendor) {
+    if (!state.poNumbers) return "";
+    return state.poNumbers[poNumberCacheKey(vendor)] || "";
+  }
+
+  function poNumberLabel() {
+    const vendors = poVendorsInView();
+    const parts = [];
+    vendors.forEach((vendor) => {
+      const number = poVendorNumber(vendor);
+      if (!number) return;
+      parts.push(vendors.length > 1 && vendor ? vendor + " " + number : number);
+    });
+    return parts.length ? "발주번호 " + parts.join(" · ") : "";
+  }
+
+  function poNumberSuffix() {
+    const label = poNumberLabel();
+    return label ? " · " + label : "";
+  }
+
+  function rememberPoNumbers(issued, from, to, rows) {
+    if (!state.poNumbers) state.poNumbers = {};
+    if (!state.poNumberMiss) state.poNumberMiss = {};
+    (rows || []).forEach((row) => {
+      const vendor = String(row.vendor || "").trim();
+      const number = String(row.number || "");
+      const key = [issued, from, to, vendor].join("|");
+      if (!number) return;
+      state.poNumbers[key] = number;
+      delete state.poNumberMiss[key];
+    });
+  }
+
+  function loadPoNumbers() {
+    ensurePoRange();
+    const missing = poVendorsInView().filter((vendor) => !poVendorNumber(vendor) && !state.poNumberMiss[poNumberCacheKey(vendor)]);
+    if (!missing.length) return Promise.resolve();
+    const failKey = [state.poFrom, state.poTo, poIssuedOn(), missing.join("\n")].join("|");
+    if (state.poNumberFailed === failKey) return Promise.resolve();
+    if (state.poNumberFlight) return state.poNumberFlight;
+    const issued = poIssuedOn();
+    const from = state.poFrom;
+    const to = state.poTo;
+    const query = new URLSearchParams();
+    query.set("issued_on", issued);
+    query.set("start", from);
+    query.set("end", to);
+    missing.forEach((vendor) => query.append("vendor", vendor));
+    state.poNumberFlight = fetch(apiBase() + "/po-sheet/numbers?" + query.toString(), { headers: authHeaders(false) })
+      .then(async (response) => {
+        if (response.status === 401 || response.status === 403) {
+          forceLogout();
+          throw new Error("다시 로그인하세요.");
+        }
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "발주번호를 불러오지 못했습니다.");
+        rememberPoNumbers(issued, from, to, body.numbers || []);
+        missing.forEach((vendor) => {
+          const key = [issued, from, to, vendor].join("|");
+          if (!state.poNumbers[key]) state.poNumberMiss[key] = true;
+        });
+      })
+      .catch((err) => {
+        state.poNumberFailed = failKey;
+        throw err;
+      })
+      .finally(() => {
+        state.poNumberFlight = null;
+      });
+    return state.poNumberFlight;
+  }
+
+  function issuePoNumbers() {
+    ensurePoRange();
+    const missing = poVendorsInView().filter((vendor) => !poVendorNumber(vendor));
+    if (!missing.length) return Promise.resolve();
+    const issued = poIssuedOn();
+    const from = state.poFrom;
+    const to = state.poTo;
+    missing.forEach((vendor) => delete state.poNumberMiss[poNumberCacheKey(vendor)]);
+    state.poNumberFailed = "";
+    return fetch(apiBase() + "/po-sheet/numbers", {
+      method: "POST",
+      headers: authHeaders(true),
+      body: JSON.stringify({ issued_on: issued, start: from, end: to, vendors: missing })
+    }).then(async (response) => {
+      if (response.status === 401 || response.status === 403) {
+        forceLogout();
+        throw new Error("다시 로그인하세요.");
+      }
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.message || "발주번호를 만들지 못했습니다.");
+      rememberPoNumbers(issued, from, to, body.numbers || []);
+      if (missing.some((vendor) => !state.poNumbers[[issued, from, to, vendor].join("|")])) {
+        throw new Error("발주번호를 만들지 못했습니다.");
+      }
+    });
   }
 
   function fitPoDayColumns() {
@@ -7918,10 +8069,18 @@
           else state.poSheet.cells[key] = qty;
         });
         state.poDirty = {};
-        toast("발주서 수량을 저장했습니다.");
+        return issuePoNumbers().then(() => {
+          const label = poNumberLabel();
+          toast(label ? "발주서 수량을 저장했습니다. " + label : "발주서 수량을 저장했습니다.");
+        }).catch((err) => {
+          toast("발주서 수량은 저장했습니다. " + ((err && err.message) || "발주번호를 만들지 못했습니다."));
+        });
+      })
+      .then(() => {
         paintList();
         renderCommand();
         renderStatus();
+        paintTab();
       })
       .catch((err) => toast((err && err.message) || "발주서 수량을 저장하지 못했습니다."));
   }
