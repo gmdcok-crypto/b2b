@@ -74,6 +74,18 @@ def _line_public(row: PoSheetLine, names: dict[str, str]) -> dict:
     }
 
 
+def _range_bounds(start: str, end: str, month: str) -> tuple[date, date]:
+    if (start or "").strip() and (end or "").strip():
+        first = _parse_day(start)
+        last = _parse_day(end)
+        if last < first:
+            raise AppError("invalid_range", "종료일은 시작일 이후여야 합니다.")
+        if (last - first).days > 92:
+            raise AppError("range_too_long", "기간은 93일까지 조회할 수 있습니다.")
+        return first, last
+    return _month_bounds(month)
+
+
 def _month_bounds(value: str) -> tuple[date, date]:
     text = (value or "").strip()
     try:
@@ -191,16 +203,20 @@ def save_po_sheet_lines(
 @router.get("/po-sheet")
 def get_po_sheet(
     month: str = Query(default=""),
+    start: str = Query(default=""),
+    end: str = Query(default=""),
     authorization: str | None = Header(default=None),
     db: Session = Depends(db_session),
 ) -> dict:
     require_buyer(authorization)
-    start, end = _month_bounds(month)
+    first, last = _range_bounds(start, end, month)
     rows = db.scalars(
-        select(PoSheetEntry).where(PoSheetEntry.day >= start, PoSheetEntry.day <= end)
+        select(PoSheetEntry).where(PoSheetEntry.day >= first, PoSheetEntry.day <= last)
     ).all()
     return {
-        "month": f"{start.year:04d}-{start.month:02d}",
+        "from": first.isoformat(),
+        "to": last.isoformat(),
+        "month": f"{first.year:04d}-{first.month:02d}",
         "cells": [
             {
                 "code": row.item_code,

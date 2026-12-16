@@ -32,6 +32,8 @@
     salesView: "locations",
     ordersView: "list",
     poMonth: "",
+    poFrom: "",
+    poTo: "",
     poSheet: null,
     poLines: null,
     poDeleted: [],
@@ -291,7 +293,7 @@
       loadMaterialBoard(false);
     }
     if (isPoFormView()) {
-      ensurePoMonth();
+      ensurePoRange();
       loadPoSheet(false);
     }
     if (isPoItemsView()) loadPoLines(false);
@@ -1152,10 +1154,12 @@
       );
     } else if (state.module === "orders") {
       if (isPoFormView()) {
-        ensurePoMonth();
-        const monthInput = el("input", { type: "month", "data-filter": "poMonth", value: state.poMonth || "" });
+        ensurePoRange();
+        const fromInput = el("input", { type: "date", "data-filter": "poFrom", value: state.poFrom || "" });
+        const toInput = el("input", { type: "date", "data-filter": "poTo", value: state.poTo || "" });
         box.append(
-          field("월", monthInput),
+          field("시작", fromInput),
+          field("종료", toInput),
           field("업체", textInput("vendor", "vendor", "")),
           field("검색", searchInput("q", "품번, 품명"))
         );
@@ -1324,12 +1328,24 @@
   }
 
   function onFilter() {
-    const prevMonth = state.poMonth;
     state.filters = readFilters();
-    if (isPoFormView() && state.filters.poMonth && state.filters.poMonth !== prevMonth) {
-      state.poMonth = state.filters.poMonth;
-      loadPoCells(true);
-      return;
+    if (isPoFormView()) {
+      const nextFrom = state.filters.poFrom || "";
+      const nextTo = state.filters.poTo || "";
+      if ((nextFrom && nextFrom !== state.poFrom) || (nextTo && nextTo !== state.poTo)) {
+        if (nextFrom && nextTo && nextTo < nextFrom) {
+          toast("종료일은 시작일 이후여야 합니다.");
+          return;
+        }
+        if (nextFrom && nextTo && poRangeSpan(nextFrom, nextTo) > 92) {
+          toast("기간은 93일까지 조회할 수 있습니다.");
+          return;
+        }
+        if (nextFrom) state.poFrom = nextFrom;
+        if (nextTo) state.poTo = nextTo;
+        loadPoCells(true);
+        return;
+      }
     }
     const rows = filtered();
     if (!rows.some((row) => rowId(row) === state.selectedId) && !isDraftSelected()) {
@@ -4049,7 +4065,7 @@
         : state.salesView === "projects" ? "프로젝트"
           : state.salesView === "revisions" ? "설변관리" : "입고처";
     }
-    if (isPoFormView()) text = poMonthTitle(state.poMonth);
+    if (isPoFormView()) text = poRangeTitle();
     else if (isPoItemsView()) text = "발주품목";
     tab.replaceChildren(el("span", {}, text));
   }
@@ -4059,7 +4075,7 @@
     const record = selectedRecord();
     const pending = pendingPriceRequests();
     let left = isPoFormView()
-      ? poMonthTitle(state.poMonth) + " · " + poGridRows().length + "행"
+      ? poRangeTitle() + " · " + poGridRows().length + "행"
       : isPoItemsView()
         ? filteredPoRows().length + "건"
         : rows.length + "건";
@@ -4094,11 +4110,11 @@
     root.className = "print-root";
     root.replaceChildren();
     if (isPoFormView()) {
-      ensurePoMonth();
+      ensurePoRange();
       const rows = poGridRows();
-      root.append(el("h1", {}, poMonthTitle(state.poMonth)));
+      root.append(el("h1", {}, poRangeTitle()));
       root.append(el("div", { class: "print-meta" }, el("span", {}, "품목 " + filteredPoRows().length + " · 발주/입고")));
-      root.append(buildPoSheetTable(rows, state.poMonth, false));
+      root.append(buildPoSheetTable(rows, poRangeDays(), false));
       window.print();
       return;
     }
@@ -7138,15 +7154,72 @@
     return table;
   }
 
-  function ensurePoMonth() {
-    if (state.poMonth) return;
-    state.poMonth = today.getFullYear() + "-" + String(today.getMonth() + 1).padStart(2, "0");
+  function ensurePoRange() {
+    if (state.poFrom && state.poTo) return;
+    const start = new Date(today.getFullYear(), today.getMonth(), 1);
+    const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    state.poFrom = formatIsoDate(start);
+    state.poTo = formatIsoDate(end);
+  }
+
+  function poRangeSpan(from, to) {
+    const start = parseBoardDay(from);
+    const end = parseBoardDay(to);
+    if (!start || !end) return -1;
+    return Math.round((end.getTime() - start.getTime()) / 86400000);
+  }
+
+  function poRangeDays() {
+    ensurePoRange();
+    const start = parseBoardDay(state.poFrom);
+    const end = parseBoardDay(state.poTo);
+    if (!start || !end || end < start) return [];
+    const days = [];
+    const cursor = new Date(start.getTime());
+    while (cursor <= end && days.length < 93) {
+      days.push(formatIsoDate(cursor));
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    return days;
+  }
+
+  function poRangeTitle() {
+    ensurePoRange();
+    const start = parseBoardDay(state.poFrom);
+    const end = parseBoardDay(state.poTo);
+    if (start && end && start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()) {
+      const last = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+      if (start.getDate() === 1 && end.getDate() === last) return poMonthTitle(state.poFrom.slice(0, 7));
+    }
+    return (state.poFrom || "") + " ~ " + (state.poTo || "") + " 구매발주서";
   }
 
   function poMonthTitle(month) {
     const parts = String(month || "").split("-");
     if (parts.length < 2) return "구매발주서";
     return Number(parts[0]) + "년 " + Number(parts[1]) + "월 구매발주서";
+  }
+
+  function poDayLabel(iso, days) {
+    const first = days[0] || "";
+    const last = days[days.length - 1] || "";
+    if (first.slice(0, 7) && first.slice(0, 7) === last.slice(0, 7)) return String(Number(iso.slice(8, 10))) + "일";
+    return String(Number(iso.slice(5, 7))) + "/" + String(Number(iso.slice(8, 10)));
+  }
+
+  function poWeekMap(days) {
+    const order = [];
+    const index = {};
+    days.forEach((iso) => {
+      const date = parseBoardDay(iso);
+      if (!date) return;
+      const key = formatIsoDate(mondayOf(date));
+      if (!Object.prototype.hasOwnProperty.call(index, key)) {
+        index[key] = order.length;
+        order.push(key);
+      }
+    });
+    return { order: order, index: index };
   }
 
   function poDayIso(month, day) {
@@ -7225,40 +7298,39 @@
     });
   }
 
-  function refreshPoRowSums(tr, month, code, kind) {
-    const values = [];
-    for (let day = 1; day <= 31; day += 1) {
-      const iso = poDayIso(month, day);
-      const input = tr.querySelector('input[data-day="' + day + '"]');
-      if (input) {
-        const num = input.value === "" ? 0 : Number(input.value);
-        values.push(Number.isFinite(num) ? num : 0);
-      } else if (iso && code) {
-        const num = Number(poCellQty(code, kind, iso) || 0);
-        values.push(Number.isFinite(num) ? num : 0);
-      } else {
-        values.push(0);
-      }
-    }
+  function refreshPoRowSums(tr, days, code, kind) {
+    const weeks = poWeekMap(days);
+    const bucket = weeks.order.map(() => 0);
     let total = 0;
-    const weeks = [0, 0, 0, 0, 0];
-    values.forEach((num, index) => {
+    days.forEach((iso) => {
+      const input = tr.querySelector('input[data-day="' + iso + '"]');
+      let num = 0;
+      if (input) {
+        num = input.value === "" ? 0 : Number(input.value);
+        if (!Number.isFinite(num)) num = 0;
+      } else if (code) {
+        num = Number(poCellQty(code, kind, iso) || 0);
+        if (!Number.isFinite(num)) num = 0;
+      }
       total += num;
-      const week = poWeekIndex(month, index + 1);
-      if (week >= 0) weeks[week] += num;
+      const date = parseBoardDay(iso);
+      if (!date) return;
+      const key = formatIsoDate(mondayOf(date));
+      if (Object.prototype.hasOwnProperty.call(weeks.index, key)) bucket[weeks.index[key]] += num;
     });
     const totalCell = tr.querySelector(".po-total");
     if (totalCell) totalCell.textContent = total ? poQtyText(total) : "";
     tr.querySelectorAll("[data-week]").forEach((cell) => {
-      const num = weeks[Number(cell.dataset.week)] || 0;
+      const num = bucket[Number(cell.dataset.week)] || 0;
       cell.textContent = num ? poQtyText(num) : "";
     });
   }
 
-  function buildPoSheetTable(rows, month, editable) {
+  function buildPoSheetTable(rows, days, editable) {
     const table = el("table", { class: "grid po-sheet" });
+    const weeks = poWeekMap(days);
     const cols = el("colgroup");
-    [112, 44, 100, 168].concat(Array.from({ length: 31 }, () => 52), [78, 88, 64, 64, 64, 64, 64]).forEach((width) => {
+    [112, 44, 100, 168].concat(days.map(() => 52), [78, 88], weeks.order.map(() => 64)).forEach((width) => {
       cols.append(el("col", { style: "width:" + width + "px" }));
     });
     table.append(cols);
@@ -7269,13 +7341,12 @@
       ["품번", "po-sticky po-c3"],
       ["품명", "po-sticky po-c4"]
     ].forEach((col) => head.append(el("th", { class: col[1] }, col[0])));
-    for (let day = 1; day <= 31; day += 1) {
-      const iso = poDayIso(month, day);
-      head.append(el("th", { class: "po-day" + (iso && isKoreaRedDay(iso) ? " day-off" : "") }, day + "일"));
-    }
+    days.forEach((iso) => {
+      head.append(el("th", { class: "po-day" + (isKoreaRedDay(iso) ? " day-off" : "") }, poDayLabel(iso, days)));
+    });
     head.append(el("th", { class: "po-tail" }, "발주 누계"));
     head.append(el("th", { class: "po-tail" }, "비고"));
-    for (let week = 1; week <= 5; week += 1) head.append(el("th", { class: "po-tail" }, week + "주차"));
+    weeks.order.forEach((key, index) => head.append(el("th", { class: "po-tail" }, (index + 1) + "주차")));
     table.append(el("thead", {}, head));
     const body = el("tbody");
     rows.forEach((row) => {
@@ -7284,13 +7355,8 @@
       tr.append(el("td", { class: "po-sticky po-c2" }, row.kind || "발주"));
       tr.append(el("td", { class: "po-sticky po-c3" }, row.code || ""));
       tr.append(el("td", { class: "po-sticky po-c4" }, row.name || ""));
-      for (let day = 1; day <= 31; day += 1) {
-        const iso = poDayIso(month, day);
+      days.forEach((iso) => {
         const td = el("td", { class: "num po-day" });
-        if (!iso) {
-          tr.append(td);
-          continue;
-        }
         const qty = poCellQty(row.code, row.kind, iso);
         const shown = qty === "" || qty == null || Number(qty) === 0 ? "" : String(qty);
         if (editable && row.code) {
@@ -7298,7 +7364,7 @@
             type: "number",
             min: "0",
             step: "1",
-            "data-day": String(day),
+            "data-day": iso,
             "data-code": row.code,
             "data-kind": row.kind || "발주",
             value: shown
@@ -7308,7 +7374,7 @@
             const next = input.value === "" ? 0 : Number(input.value);
             state.poDirty[poDirtyKey(row.code, row.kind, iso)] = Number.isFinite(next) ? next : 0;
             input.classList.add("is-dirty");
-            refreshPoRowSums(tr, month, row.code, row.kind);
+            refreshPoRowSums(tr, days, row.code, row.kind);
             renderCommand();
           });
           td.append(input);
@@ -7316,11 +7382,11 @@
           td.textContent = poQtyText(shown);
         }
         tr.append(td);
-      }
+      });
       tr.append(el("td", { class: "num po-total po-tail" }, ""));
       tr.append(el("td", { class: "po-tail" }, ""));
-      for (let week = 0; week < 5; week += 1) tr.append(el("td", { class: "num po-tail", "data-week": String(week) }, ""));
-      refreshPoRowSums(tr, month, row.code, row.kind);
+      weeks.order.forEach((key, index) => tr.append(el("td", { class: "num po-tail", "data-week": String(index) }, "")));
+      refreshPoRowSums(tr, days, row.code, row.kind);
       body.append(tr);
     });
     table.append(body);
@@ -7412,16 +7478,19 @@
   }
 
   function paintPoForm(host) {
-    ensurePoMonth();
+    ensurePoRange();
     const wrap = el("div");
+    const days = poRangeDays();
     if (!state.poLines) {
       wrap.append(el("div", { class: "material-empty" }, "발주서를 불러오는 중입니다."));
     } else if (state.poError) {
       wrap.append(el("div", { class: "material-empty" }, state.poError));
+    } else if (!days.length) {
+      wrap.append(el("div", { class: "material-empty" }, "조회할 기간을 확인해 주세요."));
     } else {
       const rows = poGridRows();
       if (!rows.length) wrap.append(el("div", { class: "material-empty" }, "표시할 품목이 없습니다. 발주품목 메뉴에서 업체를 추가하세요."));
-      else wrap.append(buildPoSheetTable(rows, state.poMonth, true));
+      else wrap.append(buildPoSheetTable(rows, days, true));
     }
     host.replaceChildren(wrap);
     fitPoDayColumns();
@@ -7429,7 +7498,7 @@
     if (meta) {
       const count = state.poLines ? filteredPoRows().length : 0;
       const dirty = Object.keys(state.poDirty).length;
-      meta.textContent = poMonthTitle(state.poMonth) + " · 발주/입고" + (count ? " · " + count + "품목" : "") + (dirty ? " · 미저장 " + dirty : "");
+      meta.textContent = poRangeTitle() + " · 발주/입고" + (days.length ? " · " + days.length + "일" : "") + (count ? " · " + count + "품목" : "") + (dirty ? " · 미저장 " + dirty : "");
     }
   }
 
@@ -7440,10 +7509,11 @@
     const sticky = 424;
     const room = scroller.clientWidth - sticky;
     if (room < 80) return;
-    const count = Math.min(31, Math.max(1, Math.floor(room / 52)));
+    const dayCount = table.querySelectorAll("thead th.po-day").length;
+    const count = Math.min(dayCount || 1, Math.max(1, Math.floor(room / 52)));
     const dayWidth = room / count;
     const cols = table.querySelectorAll("col");
-    for (let index = 4; index < 35 && index < cols.length; index += 1) {
+    for (let index = 4; index < 4 + dayCount && index < cols.length; index += 1) {
       cols[index].style.width = dayWidth + "px";
     }
     table.querySelectorAll(".po-day").forEach((cell) => {
@@ -7522,9 +7592,13 @@
       });
   }
 
+  function poSheetCoversRange() {
+    return state.poSheet && state.poSheet.from === state.poFrom && state.poSheet.to === state.poTo;
+  }
+
   function loadPoCells(force) {
-    ensurePoMonth();
-    if (!force && state.poSheet && state.poSheet.month === state.poMonth) {
+    ensurePoRange();
+    if (!force && poSheetCoversRange()) {
       if (isPoFormView()) {
         paintList();
         renderCommand();
@@ -7532,7 +7606,8 @@
       }
       return Promise.resolve();
     }
-    return fetch(apiBase() + "/po-sheet?month=" + encodeURIComponent(state.poMonth), { headers: authHeaders(false) })
+    const query = "start=" + encodeURIComponent(state.poFrom) + "&end=" + encodeURIComponent(state.poTo);
+    return fetch(apiBase() + "/po-sheet?" + query, { headers: authHeaders(false) })
       .then(async (response) => {
         if (response.status === 401 || response.status === 403) {
           forceLogout();
@@ -7547,7 +7622,7 @@
         (body.cells || []).forEach((cell) => {
           cells[poDirtyKey(cell.code, cell.kind || "발주", cell.day)] = cell.qty;
         });
-        state.poSheet = { month: body.month || state.poMonth, cells: cells };
+        state.poSheet = { from: body.from || state.poFrom, to: body.to || state.poTo, cells: cells };
         if (isPoFormView()) {
           paintList();
           renderCommand();
@@ -7563,7 +7638,7 @@
     const linesReady = !force && Array.isArray(state.poLines) && !state.poError;
     const jobs = [];
     if (!linesReady) jobs.push(loadPoLines(true));
-    jobs.push(loadPoCells(!!force || !(state.poSheet && state.poSheet.month === state.poMonth)));
+    jobs.push(loadPoCells(!!force || !poSheetCoversRange()));
     Promise.all(jobs).then(() => {
       if (isPoFormView()) {
         paintList();
@@ -7631,7 +7706,7 @@
         return body;
       })
       .then(() => {
-        if (!state.poSheet) state.poSheet = { month: state.poMonth, cells: {} };
+        if (!state.poSheet) state.poSheet = { from: state.poFrom, to: state.poTo, cells: {} };
         if (!state.poSheet.cells) state.poSheet.cells = {};
         Object.keys(state.poDirty).forEach((key) => {
           const qty = Number(state.poDirty[key] || 0);
