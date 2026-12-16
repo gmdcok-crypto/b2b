@@ -597,7 +597,13 @@ html.boot .app { visibility: hidden; }
   z-index: 40;
 }
 
-.grid-scroll { flex: 1; min-height: 0; overflow: auto; }
+.grid-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+.list-pane.week-board-pane {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+}
 .grid-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
 .grid-scroll::-webkit-scrollbar-thumb { background: #c5d0d8; border: 2px solid #fff; }
 .grid-scroll::-webkit-scrollbar-track { background: #fff; }
@@ -845,17 +851,22 @@ html.boot .app { visibility: hidden; }
 .grid.po-lines td input.is-dirty { background: #fff8e6; }
 .grid.po-lines tr.is-selected td { background: #e7f1fa; }
 .grid.po-sheet {
+  table-layout: fixed;
+  width: max-content;
+  min-width: max-content;
+  max-width: none;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 11px;
-  min-width: max-content;
+  font-size: 12px;
 }
 .grid.po-sheet th,
 .grid.po-sheet td {
   box-sizing: border-box;
   border: 1px solid #c5d0dc;
-  padding: 2px 5px;
+  padding: 2px 4px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
   background: #fff;
 }
 .grid.po-sheet thead th {
@@ -892,16 +903,34 @@ html.boot .app { visibility: hidden; }
   text-overflow: ellipsis;
   box-shadow: 4px 0 6px rgba(18, 50, 77, 0.08);
 }
-.grid.po-sheet th.po-day { min-width: 48px; }
+.grid.po-sheet th.po-day,
+.grid.po-sheet td.po-day {
+  width: 52px;
+  min-width: 52px;
+  padding: 0 2px;
+  overflow: visible;
+  text-overflow: clip;
+  scroll-snap-align: start;
+}
+.week-board-pane .grid-scroll:has(table.po-sheet) {
+  scroll-snap-type: x proximity;
+  scroll-padding-left: 424px;
+}
 .grid.po-sheet td.po-day { padding: 0; }
 .grid.po-sheet td.po-day input {
-  width: 54px;
+  width: 100%;
   height: 22px;
+  box-sizing: border-box;
   border: 0;
   background: #fffdf6;
   text-align: right;
   font: inherit;
   padding: 0 3px;
+}
+.grid.po-sheet th.po-tail,
+.grid.po-sheet td.po-tail {
+  overflow: visible;
+  text-overflow: clip;
 }
 .grid.po-sheet td.po-day input.is-dirty { background: #fff8e6; }
 .grid.po-sheet td.num { text-align: right; font-variant-numeric: tabular-nums; }

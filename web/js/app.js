@@ -117,6 +117,9 @@
   openModule("orders");
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   checkApi();
+  window.addEventListener("resize", () => {
+    if (isPoFormView()) fitPoDayColumns();
+  });
   const logout = $("logout");
   if (logout) logout.addEventListener("click", logoutSession);
   const loginForm = $("login-form");
@@ -7254,6 +7257,11 @@
 
   function buildPoSheetTable(rows, month, editable) {
     const table = el("table", { class: "grid po-sheet" });
+    const cols = el("colgroup");
+    [112, 44, 100, 168].concat(Array.from({ length: 31 }, () => 52), [78, 88, 64, 64, 64, 64, 64]).forEach((width) => {
+      cols.append(el("col", { style: "width:" + width + "px" }));
+    });
+    table.append(cols);
     const head = el("tr");
     [
       ["협력사", "po-sticky po-c1"],
@@ -7265,9 +7273,9 @@
       const iso = poDayIso(month, day);
       head.append(el("th", { class: "po-day" + (iso && isKoreaRedDay(iso) ? " day-off" : "") }, day + "일"));
     }
-    head.append(el("th", {}, "발주 누계"));
-    head.append(el("th", {}, "비고"));
-    for (let week = 1; week <= 5; week += 1) head.append(el("th", {}, week + "주차"));
+    head.append(el("th", { class: "po-tail" }, "발주 누계"));
+    head.append(el("th", { class: "po-tail" }, "비고"));
+    for (let week = 1; week <= 5; week += 1) head.append(el("th", { class: "po-tail" }, week + "주차"));
     table.append(el("thead", {}, head));
     const body = el("tbody");
     rows.forEach((row) => {
@@ -7309,9 +7317,9 @@
         }
         tr.append(td);
       }
-      tr.append(el("td", { class: "num po-total" }, ""));
-      tr.append(el("td", {}, ""));
-      for (let week = 0; week < 5; week += 1) tr.append(el("td", { class: "num", "data-week": String(week) }, ""));
+      tr.append(el("td", { class: "num po-total po-tail" }, ""));
+      tr.append(el("td", { class: "po-tail" }, ""));
+      for (let week = 0; week < 5; week += 1) tr.append(el("td", { class: "num po-tail", "data-week": String(week) }, ""));
       refreshPoRowSums(tr, month, row.code, row.kind);
       body.append(tr);
     });
@@ -7416,12 +7424,33 @@
       else wrap.append(buildPoSheetTable(rows, state.poMonth, true));
     }
     host.replaceChildren(wrap);
+    fitPoDayColumns();
     const meta = document.querySelector(".list-pane .cap-meta");
     if (meta) {
       const count = state.poLines ? filteredPoRows().length : 0;
       const dirty = Object.keys(state.poDirty).length;
       meta.textContent = poMonthTitle(state.poMonth) + " · 발주/입고" + (count ? " · " + count + "품목" : "") + (dirty ? " · 미저장 " + dirty : "");
     }
+  }
+
+  function fitPoDayColumns() {
+    const scroller = document.querySelector(".week-board-pane .grid-scroll");
+    const table = scroller && scroller.querySelector("table.po-sheet");
+    if (!scroller || !table) return;
+    const sticky = 424;
+    const room = scroller.clientWidth - sticky;
+    if (room < 80) return;
+    const count = Math.min(31, Math.max(1, Math.floor(room / 52)));
+    const dayWidth = room / count;
+    const cols = table.querySelectorAll("col");
+    for (let index = 4; index < 35 && index < cols.length; index += 1) {
+      cols[index].style.width = dayWidth + "px";
+    }
+    table.querySelectorAll(".po-day").forEach((cell) => {
+      cell.style.width = dayWidth + "px";
+      cell.style.minWidth = dayWidth + "px";
+      cell.style.maxWidth = dayWidth + "px";
+    });
   }
 
   function paintPoItems(host) {
