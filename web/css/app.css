@@ -880,14 +880,14 @@ html.boot .app { visibility: hidden; }
   z-index: 4;
   background: #1f4e79;
 }
-.grid.po-sheet .po-c1 { left: 0; width: 96px; min-width: 96px; max-width: 96px; }
-.grid.po-sheet .po-c2 { left: 96px; width: 44px; min-width: 44px; max-width: 44px; text-align: center; }
-.grid.po-sheet .po-c3 { left: 140px; width: 92px; min-width: 92px; max-width: 92px; }
+.grid.po-sheet .po-c1 { left: 0; width: 112px; min-width: 112px; max-width: 112px; }
+.grid.po-sheet .po-c2 { left: 112px; width: 44px; min-width: 44px; max-width: 44px; text-align: center; }
+.grid.po-sheet .po-c3 { left: 156px; width: 100px; min-width: 100px; max-width: 100px; }
 .grid.po-sheet .po-c4 {
-  left: 232px;
-  width: 156px;
-  min-width: 156px;
-  max-width: 156px;
+  left: 256px;
+  width: 168px;
+  min-width: 168px;
+  max-width: 168px;
   overflow: hidden;
   text-overflow: ellipsis;
   box-shadow: 4px 0 6px rgba(18, 50, 77, 0.08);

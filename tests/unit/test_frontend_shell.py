@@ -18,6 +18,9 @@ def test_netlify_shell_uses_relative_assets() -> None:
     js = (ROOT / "web" / "js" / "app.js").read_text(encoding="utf-8")
     assert "po-sheet-202610.json" not in js
     assert "/po-sheet" in js
+    assert 'data-orders-view="poitems"' in html
+    assert "발주품목" in html
+    assert "isPoItemsView" in js
     assert not (ROOT / "web" / "data" / "po-sheet-202610.json").exists()
     assert (ROOT / "web" / "css" / "app.css").is_file()
     assert (ROOT / "web" / "js" / "app.js").is_file()
