@@ -1362,6 +1362,7 @@
         meta.textContent = board
           ? (board.project || "") +
             (board.edi_linked ? " · 출하수량·발주배분" : "") +
+            " · SMD불량" +
             " · 제품 " +
             products.length +
             " · 일수 " +
@@ -6019,7 +6020,8 @@
         if (announce) {
           const ediNote = body.edi_synced_cells ? " · EDI출하 " + body.edi_synced_cells + "칸" : "";
           const planNote = body.assembly_plan_synced_cells ? " · 발주배분 " + body.assembly_plan_synced_cells + "칸" : "";
-          toast((body.project || project) + " · 제품 " + ((body.products || []).length) + "건" + ediNote + planNote);
+          const defectNote = body.smd_defect_synced_cells ? " · SMD불량 " + body.smd_defect_synced_cells + "칸" : "";
+          toast((body.project || project) + " · 제품 " + ((body.products || []).length) + "건" + ediNote + planNote + defectNote);
         }
       })
       .catch((error) => {
@@ -6878,8 +6880,9 @@
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.message || "양품 저장에 실패했습니다.");
-        const psiNote = body.psi_synced_cells ? " · PSI소요 " + body.psi_synced_cells + "칸 반영" : "";
-        toast("양품 수량을 저장했습니다." + psiNote);
+        const psiNote = body.psi_synced_cells ? " · PSI소요 " + body.psi_synced_cells + "칸" : "";
+        const defectNote = body.material_synced_cells ? " · 소재 불량 " + body.material_synced_cells + "칸" : "";
+        toast("불량 수량을 저장했습니다." + psiNote + defectNote);
         loadSmdBoard(false);
       })
       .catch((error) => toast(error.message || "양품 저장에 실패했습니다."));

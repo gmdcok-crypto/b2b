@@ -5,8 +5,8 @@
 
 PSI 자재는 품목 마스터의 양산품·구분(부자재)만 허용한다.
 소요량은 SMD에서 자동 반영한다.
-- BEV3 양품: 1차 조립수량 × 제품군 good 매핑
-- BEV3 불량: 2차 ST 불량수 × ST defect 매핑
+- BEV3 1차·2차 기입은 모두 불량수량이다. 양품 소요는 SMD에서 만들지 않는다.
+- BEV3 불량: 1차 수량 × 제품군 매핑 + 2차 ST 수량 × ST 매핑
 - 그 외: (조립수량 + 불량합계) × BOM 원단위 (ST 없음)
 입고·기초재고만 PSI에서 직접 기입한다.
 """
@@ -382,23 +382,23 @@ def _sync_bev3_psi_from_smd(
         defect_usages = list(mapped.get("defect") or []) or list(fallback.get("defect") or [])
         for day_key in day_keys:
             day = date.fromisoformat(day_key)
-            good_total = 0.0
-            for usage in good_usages:
-                group = _normalize_product_group(str(usage.get("ref_key") or ""))
-                if not group:
-                    continue
-                qty_per = float(usage.get("qty_per") or 0)
-                good_total += float((assembly.get(group) or {}).get(day_key) or 0) * qty_per
+            # 1차 기입은 양품이 아니라 불량수량이다. 기존 양품 소요 칸은 비운다.
             if _upsert_psi_entry(
                 db,
                 project=project_name,
                 part_no=item.part_no,
                 row_key="good_use",
                 day=day,
-                qty=good_total,
+                qty=0,
             ):
                 changed += 1
             defect_total = 0.0
+            for usage in good_usages:
+                group = _normalize_product_group(str(usage.get("ref_key") or ""))
+                if not group:
+                    continue
+                qty_per = float(usage.get("qty_per") or 0)
+                defect_total += float((assembly.get(group) or {}).get(day_key) or 0) * qty_per
             for usage in defect_usages:
                 parsed = _parse_defect_ref(str(usage.get("ref_key") or ""))
                 if parsed is None:
@@ -468,7 +468,7 @@ def _sync_general_psi_from_smd(
 def sync_psi_usage_from_smd(db: Session, project: str, start: date, end: date) -> dict:
     """SMD → PSI 소요 반영.
 
-    - BEV3: 양품=1차 조립×제품군, 불량=2차 ST×ST매핑
+    - BEV3: 양품 소요는 0. 불량=1차 수량×제품군 + 2차 ST×ST매핑
     - 그 외: 소요=1차 (조립+불량합계)×BOM 원단위 (ST 없음)
     """
     project_name = (project or "").strip()

@@ -35,7 +35,7 @@ MATERIAL_ROWS: list[dict] = [
     {"key": "return_defect", "label": "외주 → 공장 불량", "input": True},
     {"key": "vendor_stock", "label": "외주 재고(누적)", "input": False, "calc": "vendor_stock"},
     {"key": "smd_good", "label": "SMD 양품", "input": True},
-    {"key": "smd_defect", "label": "SMD 불량", "input": True},
+    {"key": "smd_defect", "label": "SMD 불량", "input": False, "calc": "smd_defect"},
     {"key": "smd_wait", "label": "SMD 조립대기", "input": True},
     {"key": "sales_ship", "label": "영업팀 출하", "input": True},
     {"key": "smd_ship_wait", "label": "SMD 출하대기", "input": True},
@@ -44,7 +44,7 @@ MATERIAL_ROWS: list[dict] = [
 ROW_KEYS = {row["key"] for row in MATERIAL_ROWS}
 INPUT_KEYS = {row["key"] for row in MATERIAL_ROWS if row.get("input")}
 # DB에 저장·표시하는 행 (계산 재고 제외). 영업팀 출하는 직접 입력.
-STORED_KEYS = INPUT_KEYS | {"ship_qty", "assembly_plan"}
+STORED_KEYS = INPUT_KEYS | {"ship_qty", "assembly_plan", "smd_defect"}
 
 
 class MaterialCellBody(BaseModel):
@@ -414,6 +414,107 @@ def sync_assembly_plan_from_ship(
     return changed
 
 
+def sync_smd_defect_from_smd(
+    db: Session,
+    project: str,
+    start: date,
+    end: date,
+    tips: list[Product],
+) -> int:
+    """양품관리에 입력한 불량 수량을 소재관리 SMD 불량에 반영한다.
+
+    입력값은 양품이 아니다. BEV3 1차(조립수량·불량항목)와 2차(ST)도 불량수량이다.
+    2차는 제품군 단위라 같은 군의 제품에 균등 배분한다.
+    """
+    from app.models.smd import SmdEntry
+    from app.routers.psi import _normalize_product_group, _product_group_key
+    from app.routers.smd import _stage1_defect_keys
+
+    project_name = (project or "").strip()
+    tip_codes = [tip.code for tip in tips if tip.code]
+    if not project_name or not tip_codes:
+        return 0
+
+    aliases = _edi_part_to_tip(db, tips)
+    defect_keys = set(_stage1_defect_keys(project_name))
+    is_bev3 = project_name.upper() == "BEV3"
+    stage1_keys = set(defect_keys)
+    if is_bev3:
+        stage1_keys.add("assembly_qty")
+    entries = db.scalars(
+        select(SmdEntry).where(
+            SmdEntry.project == project_name,
+            SmdEntry.stage == 1,
+            SmdEntry.day >= start,
+            SmdEntry.day <= end,
+        )
+    ).all()
+    desired: dict[tuple[str, str], float] = {}
+    for entry in entries:
+        row_key = (entry.row_key or "").strip()
+        if row_key not in stage1_keys:
+            continue
+        tip_code = aliases.get((entry.product_code or "").strip().upper())
+        if not tip_code:
+            continue
+        cell = (tip_code, entry.day.isoformat())
+        desired[cell] = float(desired.get(cell) or 0) + float(entry.qty or 0)
+
+    if is_bev3:
+        stage2 = db.scalars(
+            select(SmdEntry).where(
+                SmdEntry.project == project_name,
+                SmdEntry.stage == 2,
+                SmdEntry.day >= start,
+                SmdEntry.day <= end,
+            )
+        ).all()
+        group_qty: dict[tuple[str, str], float] = {}
+        for entry in stage2:
+            group = (entry.product_code or "").strip()
+            if not group:
+                continue
+            key = (group, entry.day.isoformat())
+            group_qty[key] = float(group_qty.get(key) or 0) + float(entry.qty or 0)
+
+        def stage2_group(product: Product) -> str:
+            key = _normalize_product_group(_product_group_key(product))
+            if key == "80C":
+                return "80C,CN"
+            if key in {"76C", "77C"}:
+                return key
+            return ""
+
+        members: dict[str, list[str]] = {}
+        for tip in tips:
+            group = stage2_group(tip)
+            code = (tip.code or "").strip()
+            if group and code:
+                members.setdefault(group, []).append(code)
+        for (group, day_key), qty in group_qty.items():
+            codes = members.get(group) or []
+            if not codes or qty == 0:
+                continue
+            part = qty / len(codes)
+            for code in codes:
+                cell = (code, day_key)
+                desired[cell] = float(desired.get(cell) or 0) + part
+
+    managed = {(tip, day.isoformat()) for tip in tip_codes for day in _day_list(start, end)}
+    changed = 0
+    for tip_code, day_key in managed:
+        if _upsert_material_entry(
+            db,
+            project=project_name,
+            product_code=tip_code,
+            row_key="smd_defect",
+            day=date.fromisoformat(day_key),
+            qty=float(desired.get((tip_code, day_key)) or 0),
+        ):
+            changed += 1
+    return changed
+
+
 @router.get("/materials/projects")
 def list_material_projects(
     authorization: str | None = Header(default=None),
@@ -460,7 +561,8 @@ def material_board(
     plan_synced = sync_assembly_plan_from_ship(
         db, project_name, start, end, tips, sales_by_tip=ship_map
     )
-    if edi_synced or plan_synced:
+    smd_synced = sync_smd_defect_from_smd(db, project_name, start, end, tips)
+    if edi_synced or plan_synced or smd_synced:
         db.commit()
     metas = {
         row.product_code: row
@@ -520,6 +622,7 @@ def material_board(
         "edi_linked": True,
         "edi_synced_cells": edi_synced,
         "assembly_plan_synced_cells": plan_synced,
+        "smd_defect_synced_cells": smd_synced,
     }
 
 

@@ -359,21 +359,34 @@ def save_smd_cells(
         except AppError:
             continue
         day_span.setdefault(project, []).append(day)
+    material_synced = 0
     if day_span:
+        from app.routers.materials import sync_smd_defect_from_smd
         from app.routers.psi import sync_psi_usage_from_smd
 
         for project, days in day_span.items():
-            result = sync_psi_usage_from_smd(db, project, min(days), max(days))
+            start_day = min(days)
+            end_day = max(days)
+            result = sync_psi_usage_from_smd(db, project, start_day, end_day)
             psi_synced += int(result.get("cells") or 0)
+            tips = tip_products_for_project(db, project)
+            material_synced += sync_smd_defect_from_smd(db, project, start_day, end_day, tips)
 
     audit = add_audit(
         db,
         user=user,
         action="수정",
         target=",".join(sorted(projects))[:100] or "smd",
-        after=f"{saved}셀" + (f",psi={psi_synced}" if psi_synced else ""),
-        note="SMD 양품관리",
+        after=f"{saved}셀"
+        + (f",psi={psi_synced}" if psi_synced else "")
+        + (f",defect={material_synced}" if material_synced else ""),
+        note="SMD 불량 입력",
     )
     db.commit()
     db.refresh(audit)
-    return {"saved": saved, "psi_synced_cells": psi_synced, "audit": audit_public(audit)}
+    return {
+        "saved": saved,
+        "psi_synced_cells": psi_synced,
+        "material_synced_cells": material_synced,
+        "audit": audit_public(audit),
+    }
