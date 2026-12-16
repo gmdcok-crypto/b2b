@@ -866,10 +866,9 @@ html.boot .app { visibility: hidden; }
 }
 .grid.po-sheet .po-c1 { left: 0; width: 96px; min-width: 96px; max-width: 96px; }
 .grid.po-sheet .po-c2 { left: 96px; width: 44px; min-width: 44px; max-width: 44px; text-align: center; }
-.grid.po-sheet .po-c3 { left: 140px; width: 40px; min-width: 40px; max-width: 40px; text-align: center; }
-.grid.po-sheet .po-c4 { left: 180px; width: 92px; min-width: 92px; max-width: 92px; }
-.grid.po-sheet .po-c5 {
-  left: 272px;
+.grid.po-sheet .po-c3 { left: 140px; width: 92px; min-width: 92px; max-width: 92px; }
+.grid.po-sheet .po-c4 {
+  left: 232px;
   width: 156px;
   min-width: 156px;
   max-width: 156px;

@@ -7111,9 +7111,8 @@
     [
       ["협력사", "po-sticky po-c1"],
       ["구분", "po-sticky po-c2"],
-      ["순번", "po-sticky po-c3"],
-      ["품번", "po-sticky po-c4"],
-      ["품명", "po-sticky po-c5"]
+      ["품번", "po-sticky po-c3"],
+      ["품명", "po-sticky po-c4"]
     ].forEach((col) => head.append(el("th", { class: col[1] }, col[0])));
     for (let day = 1; day <= 31; day += 1) {
       const iso = poDayIso(month, day);
@@ -7129,9 +7128,8 @@
       const tr = el("tr", { class: incoming ? "po-in" : null });
       tr.append(el("td", { class: "po-sticky po-c1" }, row.vendor || ""));
       tr.append(el("td", { class: "po-sticky po-c2" }, row.kind || ""));
-      tr.append(el("td", { class: "po-sticky po-c3" }, row.seq || ""));
-      tr.append(el("td", { class: "po-sticky po-c4" }, row.code || ""));
-      tr.append(el("td", { class: "po-sticky po-c5" }, row.name || ""));
+      tr.append(el("td", { class: "po-sticky po-c3" }, row.code || ""));
+      tr.append(el("td", { class: "po-sticky po-c4" }, row.name || ""));
       const days = row.days || [];
       for (let day = 0; day < 31; day += 1) {
         tr.append(el("td", { class: "num" }, poQtyText(days[day])));
