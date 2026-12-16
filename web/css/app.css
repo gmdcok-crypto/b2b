@@ -828,6 +828,60 @@ html.boot .app { visibility: hidden; }
 .grid.material-board thead th.day-off {
   color: #ff8a80;
 }
+.grid.po-sheet {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 11px;
+  min-width: max-content;
+}
+.grid.po-sheet th,
+.grid.po-sheet td {
+  box-sizing: border-box;
+  border: 1px solid #c5d0dc;
+  padding: 2px 5px;
+  white-space: nowrap;
+  background: #fff;
+}
+.grid.po-sheet thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #1f4e79;
+  color: #fff;
+  font-weight: 600;
+  text-align: center;
+}
+.grid.po-sheet thead th.day-off {
+  color: #ff8a80;
+}
+.grid.po-sheet th.po-sticky,
+.grid.po-sheet td.po-sticky {
+  position: sticky;
+  z-index: 2;
+  background: #f4f7fb;
+}
+.grid.po-sheet thead th.po-sticky {
+  z-index: 4;
+  background: #1f4e79;
+}
+.grid.po-sheet .po-c1 { left: 0; width: 96px; min-width: 96px; max-width: 96px; }
+.grid.po-sheet .po-c2 { left: 96px; width: 44px; min-width: 44px; max-width: 44px; text-align: center; }
+.grid.po-sheet .po-c3 { left: 140px; width: 40px; min-width: 40px; max-width: 40px; text-align: center; }
+.grid.po-sheet .po-c4 { left: 180px; width: 92px; min-width: 92px; max-width: 92px; }
+.grid.po-sheet .po-c5 {
+  left: 272px;
+  width: 156px;
+  min-width: 156px;
+  max-width: 156px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 4px 0 6px rgba(18, 50, 77, 0.08);
+}
+.grid.po-sheet td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.grid.po-sheet td.po-total { font-weight: 700; background: #fff8e8; }
+.grid.po-sheet tr.po-in td { background: #f4f8fc; }
+.grid.po-sheet tr.po-in td.po-sticky { background: #e8f1f8; }
+.grid.po-sheet tr.po-in td.po-total { background: #fff3d6; }
 .grid.material-board th.material-sticky,
 .grid.material-board td.material-sticky {
   position: sticky;

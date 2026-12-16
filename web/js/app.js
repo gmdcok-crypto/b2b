@@ -31,6 +31,8 @@
     productView: "info",
     salesView: "locations",
     ordersView: "list",
+    poMonth: "2026-10",
+    poSheet: null,
     smdView: "quality",
     compareOnlyDiff: false,
     materialProject: "",
@@ -150,6 +152,7 @@
   function normalizeOrdersView(view) {
     if (view === "materials") return "materials";
     if (view === "psi") return "psi";
+    if (view === "poform") return "poform";
     return "list";
   }
 
@@ -159,6 +162,10 @@
 
   function isPsiView() {
     return state.module === "orders" && state.ordersView === "psi";
+  }
+
+  function isPoFormView() {
+    return state.module === "orders" && state.ordersView === "poform";
   }
 
   function normalizeSmdView(view) {
@@ -217,7 +224,7 @@
     }
     if (state.module === "orders" && name === "orders") {
       const nextOrdersView = options.ordersView ? normalizeOrdersView(options.ordersView) : state.ordersView;
-      if (state.ordersView === "list" && (nextOrdersView === "materials" || nextOrdersView === "psi")) discardOrderDrafts();
+      if (state.ordersView === "list" && (nextOrdersView === "materials" || nextOrdersView === "psi" || nextOrdersView === "poform")) discardOrderDrafts();
     }
     if (state.module === "prices" && name !== "prices") {
       discardPriceDrafts();
@@ -248,7 +255,7 @@
       state.filters = {};
     }
     syncNavTree();
-    $("crumb").textContent = isMaterialsView() ? "소재관리" : isPsiView() ? "PSI 관리" : isSmdQualityView() ? "양품관리" : TITLES[name];
+    $("crumb").textContent = isMaterialsView() ? "소재관리" : isPsiView() ? "PSI 관리" : isPoFormView() ? "발주서" : isSmdQualityView() ? "양품관리" : TITLES[name];
     renderCriteria();
     state.selectedId = firstId(filtered());
     if (name === "products" && state.productView === "bom") {
@@ -269,6 +276,7 @@
       }
       loadMaterialBoard(false);
     }
+    if (isPoFormView()) loadPoSheet(false);
     if (isPsiView()) {
       ensurePsiRange();
       if (!state.psiProject) {
@@ -348,6 +356,13 @@
       return [{ label: "조회", kind: "primary", run: () => toast("SMD") }];
     }
     if (state.module === "orders") {
+      if (isPoFormView()) {
+        return [
+          { label: "조회", kind: "primary", run: () => loadPoSheet(true) },
+          "|",
+          { label: "인쇄", enable: () => !!(state.poSheet && (state.poSheet.rows || []).length && !state.poSheet.missing), run: printCurrent }
+        ];
+      }
       if (isMaterialsView()) {
         const dirty = Object.keys(state.materialDirty).length + Object.keys(state.materialMetaDirty).length;
         return [
@@ -1032,6 +1047,8 @@
     if (materialsNav) materialsNav.hidden = true;
     const psiNav = document.querySelector('[data-orders-view="psi"]');
     if (psiNav) psiNav.hidden = true;
+    const poNav = document.querySelector('[data-orders-view="poform"]');
+    if (poNav) poNav.hidden = true;
     const smdNav = $("nav-smd");
     if (smdNav) smdNav.hidden = true;
     const closingNav = document.querySelector('.nav > .nav-item[data-module="closing"]');
@@ -1084,7 +1101,18 @@
         field("검색", searchInput("q", "제품코드, 제품명, ST"))
       );
     } else if (state.module === "orders") {
-      if (isMaterialsView()) {
+      if (isPoFormView()) {
+        const monthInput = el("input", { type: "month", "data-filter": "poMonth", value: state.poMonth || "2026-10" });
+        monthInput.addEventListener("change", () => {
+          state.poMonth = monthInput.value || "2026-10";
+          loadPoSheet(true);
+        });
+        box.append(
+          field("월", monthInput),
+          field("협력사", textInput("vendor", "vendor", "")),
+          field("검색", searchInput("q", "품번, 품명"))
+        );
+      } else if (isMaterialsView()) {
         ensureMaterialRange();
         const projectNames = materialProjectNames();
         if (!state.materialProject && projectNames.length) state.materialProject = projectNames[0];
@@ -1280,7 +1308,7 @@
       paintTab();
       return;
     }
-    if (isSmdQualityView() || isMaterialsView() || isPsiView() || (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare"))) {
+    if (isSmdQualityView() || isMaterialsView() || isPsiView() || isPoFormView() || (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare"))) {
       const list = pane("list-pane week-board-pane", listCaption(), "list-cap");
       list.style.flexBasis = "100%";
       root.append(list);
@@ -1302,6 +1330,10 @@
   function paintList() {
     const host = $("composite").querySelector(".list-pane .grid-scroll, .audit-pane .grid-scroll");
     if (!host) return;
+    if (isPoFormView()) {
+      paintPoForm(host);
+      return;
+    }
     if (isSmdQualityView()) {
       const board = state.smdBoard;
       const wrap = el("div");
@@ -3993,6 +4025,22 @@
     const root = $("print-root");
     root.className = "print-root";
     root.replaceChildren();
+    if (isPoFormView()) {
+      const sheet = state.poSheet;
+      const rows = sheet ? filteredPoRows(sheet) : [];
+      root.append(el("h1", {}, (sheet && sheet.title) || "구매발주서"));
+      root.append(
+        el(
+          "div",
+          { class: "print-meta" },
+          el("span", {}, state.poMonth || ""),
+          el("span", {}, "행 " + rows.length)
+        )
+      );
+      root.append(buildPoSheetTable(rows, state.poMonth || "2026-10"));
+      window.print();
+      return;
+    }
     if (state.module === "orders" && selectedOrder()) printOrder(root, selectedOrder());
     else if (state.module === "sales" && state.salesView === "compare") {
       root.append(el("h1", {}, "해외 수출품 발주량 변화"));
@@ -7021,6 +7069,140 @@
     return table;
   }
 
+  function poMonthTitle(month) {
+    const parts = String(month || "").split("-");
+    if (parts.length < 2) return "구매발주서";
+    return Number(parts[0]) + "년 " + Number(parts[1]) + "월 구매발주서";
+  }
+
+  function poDayIso(month, day) {
+    const parts = String(month || "").split("-");
+    const year = Number(parts[0]);
+    const mon = Number(parts[1]);
+    if (!year || !mon) return "";
+    const date = new Date(year, mon - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== mon - 1) return "";
+    return formatIsoDate(date);
+  }
+
+  function poQtyText(value) {
+    const raw = String(value == null ? "" : value).trim();
+    if (!raw) return "";
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return raw;
+    return Math.round(num).toLocaleString("ko-KR");
+  }
+
+  function filteredPoRows(sheet) {
+    const filters = state.filters || {};
+    const vendor = String(filters.vendor || "").trim().toLowerCase();
+    const q = String(filters.q || "").trim().toLowerCase();
+    return (sheet.rows || []).filter((row) => {
+      if (row.kind !== "발주" && row.kind !== "입고") return false;
+      if (vendor && !String(row.vendor || "").toLowerCase().includes(vendor)) return false;
+      if (q && !(String(row.code || "") + " " + String(row.name || "")).toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  function buildPoSheetTable(rows, month) {
+    const table = el("table", { class: "grid po-sheet" });
+    const head = el("tr");
+    [
+      ["협력사", "po-sticky po-c1"],
+      ["구분", "po-sticky po-c2"],
+      ["순번", "po-sticky po-c3"],
+      ["품번", "po-sticky po-c4"],
+      ["품명", "po-sticky po-c5"]
+    ].forEach((col) => head.append(el("th", { class: col[1] }, col[0])));
+    for (let day = 1; day <= 31; day += 1) {
+      const iso = poDayIso(month, day);
+      head.append(el("th", { class: iso && isKoreaRedDay(iso) ? "day-off" : null }, day + "일"));
+    }
+    head.append(el("th", {}, "발주 누계"));
+    head.append(el("th", {}, "비고"));
+    for (let week = 1; week <= 5; week += 1) head.append(el("th", {}, week + "주차"));
+    table.append(el("thead", {}, head));
+    const body = el("tbody");
+    rows.forEach((row) => {
+      const incoming = row.kind === "입고";
+      const tr = el("tr", { class: incoming ? "po-in" : null });
+      tr.append(el("td", { class: "po-sticky po-c1" }, row.vendor || ""));
+      tr.append(el("td", { class: "po-sticky po-c2" }, row.kind || ""));
+      tr.append(el("td", { class: "po-sticky po-c3" }, row.seq || ""));
+      tr.append(el("td", { class: "po-sticky po-c4" }, row.code || ""));
+      tr.append(el("td", { class: "po-sticky po-c5" }, row.name || ""));
+      const days = row.days || [];
+      for (let day = 0; day < 31; day += 1) {
+        tr.append(el("td", { class: "num" }, poQtyText(days[day])));
+      }
+      tr.append(el("td", { class: "num po-total" }, poQtyText(row.total)));
+      tr.append(el("td", {}, row.note || ""));
+      const weeks = row.weeks || [];
+      for (let week = 0; week < 5; week += 1) {
+        tr.append(el("td", { class: "num" }, poQtyText(weeks[week])));
+      }
+      body.append(tr);
+    });
+    table.append(body);
+    return table;
+  }
+
+  function paintPoForm(host) {
+    const sheet = state.poSheet;
+    const wrap = el("div");
+    if (!sheet) {
+      wrap.append(el("div", { class: "material-empty" }, "발주서를 불러오는 중입니다."));
+    } else if (sheet.error) {
+      wrap.append(el("div", { class: "material-empty" }, sheet.error));
+    } else {
+      const rows = filteredPoRows(sheet);
+      if (sheet.missing) {
+        wrap.append(el("div", { class: "material-empty" }, poMonthTitle(state.poMonth) + " 자료가 없습니다. 10월 발주서가 등록되어 있습니다."));
+      }
+      wrap.append(buildPoSheetTable(rows, state.poMonth || sheet.month || "2026-10"));
+    }
+    host.replaceChildren(wrap);
+    const meta = document.querySelector(".list-pane .cap-meta");
+    if (meta) {
+      const count = sheet && !sheet.error ? filteredPoRows(sheet).length : 0;
+      meta.textContent = ((sheet && sheet.title) || poMonthTitle(state.poMonth)) + (count ? " · " + count + "행" : "");
+    }
+  }
+
+  function loadPoSheet(force) {
+    const month = state.poMonth || "2026-10";
+    if (month !== "2026-10") {
+      state.poSheet = { month: month, title: poMonthTitle(month), rows: [], missing: true };
+      if (isPoFormView()) {
+        paintList();
+        renderCommand();
+      }
+      return;
+    }
+    if (!force && state.poSheet && state.poSheet.month === "2026-10" && !state.poSheet.error && !state.poSheet.missing) {
+      if (isPoFormView()) paintList();
+      return;
+    }
+    fetch("data/po-sheet-202610.json")
+      .then((res) => {
+        if (!res.ok) throw new Error("발주서를 불러오지 못했습니다.");
+        return res.json();
+      })
+      .then((data) => {
+        state.poSheet = data;
+        if (isPoFormView()) {
+          paintList();
+          renderCommand();
+        }
+      })
+      .catch((err) => {
+        state.poSheet = { month: "2026-10", title: "10월 구매발주서", rows: [], error: (err && err.message) || "발주서를 불러오지 못했습니다." };
+        if (isPoFormView()) paintList();
+        toast(state.poSheet.error);
+      });
+  }
+
   function listCaption() {
     if (state.module === "sales") {
       if (state.salesView === "orders") return "EDI 목록";
@@ -7030,6 +7212,7 @@
       if (state.salesView === "revisions") return "설변관리";
       return "입고처";
     }
+    if (isPoFormView()) return "협력사 구매발주서";
     if (isMaterialsView()) return "프로젝트별 소재 입출고";
     if (isPsiView()) return "프로젝트별 PSI";
     if (isSmdQualityView()) return "SMD 양품관리";
