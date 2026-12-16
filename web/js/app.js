@@ -4162,16 +4162,13 @@
     month.append(el("div", { class: "num" }, String(start.getMonth() + 1)), el("div", { class: "unit" }, "월"));
     const title = el("td", { class: "title-wrap" });
     title.append(el("div", { class: "doc-title" }, "구매발주서"), el("div", { class: "doc-vendor" }, group.vendor || ""));
-    const sign = el("table", { class: "po-pdf-sign" });
-    sign.append(
-      el("tr", {}, [
-        el("th", { class: "lab", rowspan: "2" }, "결재"),
-        el("th", { class: "role" }, "작성"),
-        el("th", { class: "role" }, "검토"),
-        el("th", { class: "role" }, "승인")
-      ]),
-      el("tr", {}, [el("td", { class: "blank" }), el("td", { class: "blank" }), el("td", { class: "blank" })])
-    );
+    const signParts = [el("div", { class: "lab" }, el("div", {}, "결"), el("div", {}, "재"))];
+    ["작성", "검토", "승인"].forEach((label, index) => {
+      signParts.push(
+        el("div", { class: "stack s" + (index + 1) }, el("div", { class: "role" }, label), el("div", { class: "blank" }))
+      );
+    });
+    const sign = el("div", { class: "po-pdf-sign" }, signParts);
     top.append(el("tr", {}, [month, title, el("td", { class: "sign-cell" }, sign)]));
     const meta = el("table", { class: "po-pdf-meta" });
     meta.append(
@@ -4226,6 +4223,16 @@
     return page;
   }
 
+  function snapPoPdfSign(page) {
+    const sign = page.querySelector(".po-pdf-sign");
+    if (!sign) return;
+    const left = sign.getBoundingClientRect().left - page.getBoundingClientRect().left;
+    const delta = left - Math.round(left);
+    if (Math.abs(delta) < 0.01) return;
+    const current = parseFloat(window.getComputedStyle(sign).marginLeft) || 0;
+    sign.style.marginLeft = (current - delta) + "px";
+  }
+
   function addCanvasToPdf(pdf, canvas) {
     const margin = 6;
     const pageW = pdf.internal.pageSize.getWidth();
@@ -4266,6 +4273,7 @@
         const pdf = new window.jspdf.jsPDF({ orientation: "l", unit: "mm", format: "a3" });
         for (let index = 0; index < groups.length; index += 1) {
           host.replaceChildren(buildPoPdfPage(groups[index], days));
+          snapPoPdfSign(host.firstChild);
           const canvas = await window.html2canvas(host.firstChild, { scale: 2, backgroundColor: "#ffffff" });
           if (index > 0) pdf.addPage();
           addCanvasToPdf(pdf, canvas);
