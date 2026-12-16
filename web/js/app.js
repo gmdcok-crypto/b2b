@@ -1362,7 +1362,7 @@
         meta.textContent = board
           ? (board.project || "") +
             (board.edi_linked ? " · 출하수량·발주배분" : "") +
-            " · SMD불량" +
+            " · SMD양품·불량" +
             " · 제품 " +
             products.length +
             " · 일수 " +

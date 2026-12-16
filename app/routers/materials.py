@@ -34,7 +34,7 @@ MATERIAL_ROWS: list[dict] = [
     {"key": "return_good", "label": "외주 → 공장 양품", "input": True},
     {"key": "return_defect", "label": "외주 → 공장 불량", "input": True},
     {"key": "vendor_stock", "label": "외주 재고(누적)", "input": False, "calc": "vendor_stock"},
-    {"key": "smd_good", "label": "SMD 양품", "input": True},
+    {"key": "smd_good", "label": "SMD 양품", "input": False, "calc": "smd_good"},
     {"key": "smd_defect", "label": "SMD 불량", "input": False, "calc": "smd_defect"},
     {"key": "smd_wait", "label": "SMD 조립대기", "input": True},
     {"key": "sales_ship", "label": "영업팀 출하", "input": True},
@@ -44,7 +44,7 @@ MATERIAL_ROWS: list[dict] = [
 ROW_KEYS = {row["key"] for row in MATERIAL_ROWS}
 INPUT_KEYS = {row["key"] for row in MATERIAL_ROWS if row.get("input")}
 # DB에 저장·표시하는 행 (계산 재고 제외). 영업팀 출하는 직접 입력.
-STORED_KEYS = INPUT_KEYS | {"ship_qty", "assembly_plan", "smd_defect"}
+STORED_KEYS = INPUT_KEYS | {"ship_qty", "assembly_plan", "smd_good", "smd_defect"}
 
 
 class MaterialCellBody(BaseModel):
@@ -421,9 +421,8 @@ def sync_smd_defect_from_smd(
     end: date,
     tips: list[Product],
 ) -> int:
-    """양품관리에 입력한 불량 수량을 소재관리 SMD 불량에 반영한다.
+    """SMD 1차 조립수량은 소재관리 SMD 양품, 불량 항목과 BEV3 2차는 SMD 불량에 반영한다.
 
-    입력값은 양품이 아니다. BEV3 1차(조립수량·불량항목)와 2차(ST)도 불량수량이다.
     2차는 제품군 단위라 같은 군의 제품에 균등 배분한다.
     """
     from app.models.smd import SmdEntry
@@ -438,9 +437,6 @@ def sync_smd_defect_from_smd(
     aliases = _edi_part_to_tip(db, tips)
     defect_keys = set(_stage1_defect_keys(project_name))
     is_bev3 = project_name.upper() == "BEV3"
-    stage1_keys = set(defect_keys)
-    if is_bev3:
-        stage1_keys.add("assembly_qty")
     entries = db.scalars(
         select(SmdEntry).where(
             SmdEntry.project == project_name,
@@ -450,15 +446,18 @@ def sync_smd_defect_from_smd(
         )
     ).all()
     desired: dict[tuple[str, str], float] = {}
+    good: dict[tuple[str, str], float] = {}
     for entry in entries:
         row_key = (entry.row_key or "").strip()
-        if row_key not in stage1_keys:
-            continue
         tip_code = aliases.get((entry.product_code or "").strip().upper())
         if not tip_code:
             continue
         cell = (tip_code, entry.day.isoformat())
-        desired[cell] = float(desired.get(cell) or 0) + float(entry.qty or 0)
+        qty = float(entry.qty or 0)
+        if row_key == "assembly_qty":
+            good[cell] = float(good.get(cell) or 0) + qty
+        elif row_key in defect_keys:
+            desired[cell] = float(desired.get(cell) or 0) + qty
 
     if is_bev3:
         stage2 = db.scalars(
@@ -503,12 +502,22 @@ def sync_smd_defect_from_smd(
     managed = {(tip, day.isoformat()) for tip in tip_codes for day in _day_list(start, end)}
     changed = 0
     for tip_code, day_key in managed:
+        day = date.fromisoformat(day_key)
+        if _upsert_material_entry(
+            db,
+            project=project_name,
+            product_code=tip_code,
+            row_key="smd_good",
+            day=day,
+            qty=float(good.get((tip_code, day_key)) or 0),
+        ):
+            changed += 1
         if _upsert_material_entry(
             db,
             project=project_name,
             product_code=tip_code,
             row_key="smd_defect",
-            day=date.fromisoformat(day_key),
+            day=day,
             qty=float(desired.get((tip_code, day_key)) or 0),
         ):
             changed += 1
