@@ -828,6 +828,22 @@ html.boot .app { visibility: hidden; }
 .grid.material-board thead th.day-off {
   color: #ff8a80;
 }
+.grid.po-lines { width: 100%; min-width: 720px; }
+.grid.po-lines th:nth-child(1),
+.grid.po-lines td:nth-child(1),
+.grid.po-lines th:nth-child(2),
+.grid.po-lines td:nth-child(2) { width: 200px; }
+.grid.po-lines td { padding: 0; }
+.grid.po-lines td input {
+  width: 100%;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  padding: 0 8px;
+  font: inherit;
+}
+.grid.po-lines td input.is-dirty { background: #fff8e6; }
+.grid.po-lines tr.is-selected td { background: #e7f1fa; }
 .grid.po-sheet {
   border-collapse: separate;
   border-spacing: 0;
