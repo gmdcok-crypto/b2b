@@ -28,7 +28,8 @@ router = APIRouter(tags=["materials"])
 
 # BEV3 외주가공 시트에 맞춘 기본 행 템플릿
 MATERIAL_ROWS: list[dict] = [
-    {"key": "assembly_plan", "label": "조립계획(발주)", "input": False, "calc": "from_sales_ship"},
+    {"key": "ship_qty", "label": "출하수량", "input": False, "calc": "edi"},
+    {"key": "assembly_plan", "label": "조립계획(발주)", "input": False, "calc": "from_ship_qty"},
     {"key": "transfer_out", "label": "본공장 → 외주", "input": True},
     {"key": "return_good", "label": "외주 → 공장 양품", "input": True},
     {"key": "return_defect", "label": "외주 → 공장 불량", "input": True},
@@ -36,14 +37,14 @@ MATERIAL_ROWS: list[dict] = [
     {"key": "smd_good", "label": "SMD 양품", "input": True},
     {"key": "smd_defect", "label": "SMD 불량", "input": True},
     {"key": "smd_wait", "label": "SMD 조립대기", "input": True},
-    {"key": "sales_ship", "label": "영업팀 출하", "input": False, "calc": "edi"},
+    {"key": "sales_ship", "label": "영업팀 출하", "input": True},
     {"key": "smd_ship_wait", "label": "SMD 출하대기", "input": True},
 ]
 
 ROW_KEYS = {row["key"] for row in MATERIAL_ROWS}
 INPUT_KEYS = {row["key"] for row in MATERIAL_ROWS if row.get("input")}
-# DB에 저장·표시하는 행 (계산 재고 제외)
-STORED_KEYS = INPUT_KEYS | {"sales_ship", "assembly_plan"}
+# DB에 저장·표시하는 행 (계산 재고 제외). 영업팀 출하는 직접 입력.
+STORED_KEYS = INPUT_KEYS | {"ship_qty", "assembly_plan"}
 
 
 class MaterialCellBody(BaseModel):
@@ -161,8 +162,8 @@ def _assembly_qty_per_day(ship_qty: float) -> float:
 
 
 def _calc_assembly_plan_from_sales(values: dict[str, dict[str, float]], days: list[str]) -> dict[str, float]:
-    """영업팀 출하일 D → D-5…D-1에 (출하÷5) 반올림값을 균등 배분."""
-    ships = values.get("sales_ship") or {}
+    """출하수량일 D → D-5…D-1에 (출하÷5) 반올림값을 균등 배분."""
+    ships = values.get("ship_qty") or {}
     result: dict[str, float] = {}
     for day_key in days:
         day = date.fromisoformat(day_key)
@@ -267,17 +268,17 @@ def _upsert_material_entry(
     return True
 
 
-def sync_sales_ship_from_edi(
+def sync_ship_qty_from_edi(
     db: Session,
     project: str,
     start: date,
     end: date,
     tips: list[Product],
 ) -> tuple[int, dict[str, dict[str, float]]]:
-    """영업 주차별 수주 수량을 영업팀 출하(주차 월요일)에 반영한다.
+    """영업 주차별 수주 수량을 출하수량(주차 월요일)에 반영한다.
 
     입고처별 최신 릴리즈만 쓰고, 동일 품번·주차는 입고처 합산한다.
-    예전 출하수량(ship_qty) 행은 같은 구간에서 제거한다.
+    영업팀 출하(sales_ship)는 직접 입력이므로 건드리지 않는다.
     반환: (변경 셀 수, 품번→일자→수량)
     """
     empty: dict[str, dict[str, float]] = {}
@@ -309,7 +310,7 @@ def sync_sales_ship_from_edi(
         select(MaterialEntry).where(
             MaterialEntry.project == project_name,
             MaterialEntry.product_code.in_(tip_codes),
-            MaterialEntry.row_key == "sales_ship",
+            MaterialEntry.row_key == "ship_qty",
             MaterialEntry.day >= start,
             MaterialEntry.day <= end,
         )
@@ -325,7 +326,7 @@ def sync_sales_ship_from_edi(
                 db,
                 project=project_name,
                 product_code=tip_code,
-                row_key="sales_ship",
+                row_key="ship_qty",
                 day=date.fromisoformat(day_key),
                 qty=qty,
             ):
@@ -333,20 +334,6 @@ def sync_sales_ship_from_edi(
     for key, row in existing_map.items():
         if key in keep:
             continue
-        db.delete(row)
-        changed += 1
-
-    # 구 출하수량(ship_qty) 정리
-    legacy = db.scalars(
-        select(MaterialEntry).where(
-            MaterialEntry.project == project_name,
-            MaterialEntry.product_code.in_(tip_codes),
-            MaterialEntry.row_key == "ship_qty",
-            MaterialEntry.day >= start,
-            MaterialEntry.day <= end,
-        )
-    ).all()
-    for row in legacy:
         db.delete(row)
         changed += 1
     return changed, desired
@@ -372,7 +359,7 @@ def sync_assembly_plan_from_ship(
     tips: list[Product],
     sales_by_tip: dict[str, dict[str, float]] | None = None,
 ) -> int:
-    """영업팀 출하 직전 5일에 (출하÷5) 반올림값을 조립계획(발주)으로 균등 배분·저장한다."""
+    """출하수량 직전 5일에 (출하÷5) 반올림값을 조립계획(발주)으로 균등 배분·저장한다."""
     project_name = (project or "").strip()
     tip_codes = [tip.code for tip in tips if tip.code]
     if not project_name or not tip_codes:
@@ -385,7 +372,7 @@ def sync_assembly_plan_from_ship(
             select(MaterialEntry).where(
                 MaterialEntry.project == project_name,
                 MaterialEntry.product_code.in_(tip_codes),
-                MaterialEntry.row_key == "sales_ship",
+                MaterialEntry.row_key == "ship_qty",
                 MaterialEntry.day >= ship_start,
                 MaterialEntry.day <= ship_end,
             )
@@ -466,12 +453,12 @@ def material_board(
     days = _day_list(start, end)
     day_keys = [day.isoformat() for day in days]
     tips = tip_products_for_project(db, project_name)
-    # 영업 주차별 수주 → 영업팀 출하(해당 주 월요일) → 직전 5일 조립계획 배분
+    # 영업 주차별 수주 → 출하수량(해당 주 월요일) → 직전 5일 조립계획 배분
     ship_sync_end = end + timedelta(days=5)
-    edi_synced, sales_map = sync_sales_ship_from_edi(db, project_name, start, ship_sync_end, tips)
+    edi_synced, ship_map = sync_ship_qty_from_edi(db, project_name, start, ship_sync_end, tips)
     db.flush()
     plan_synced = sync_assembly_plan_from_ship(
-        db, project_name, start, end, tips, sales_by_tip=sales_map
+        db, project_name, start, end, tips, sales_by_tip=ship_map
     )
     if edi_synced or plan_synced:
         db.commit()
@@ -504,10 +491,10 @@ def material_board(
         for key in STORED_KEYS:
             raw_values.setdefault(key, {})
         # EDI 동기화 결과를 메모리에도 반영(미커밋/경계 일자 포함)
-        if row.code in sales_map:
-            ship_map = dict(raw_values.get("sales_ship") or {})
-            ship_map.update(sales_map[row.code])
-            raw_values["sales_ship"] = ship_map
+        if row.code in ship_map:
+            qty_map = dict(raw_values.get("ship_qty") or {})
+            qty_map.update(ship_map[row.code])
+            raw_values["ship_qty"] = qty_map
         values = _apply_calcs(raw_values, day_keys)
         # 보드 표시 일자만 남긴다
         values = {

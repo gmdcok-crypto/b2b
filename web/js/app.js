@@ -1361,7 +1361,7 @@
         const dirty = Object.keys(state.materialDirty).length + Object.keys(state.materialMetaDirty).length;
         meta.textContent = board
           ? (board.project || "") +
-            (board.edi_linked ? " · EDI출하·발주배분" : "") +
+            (board.edi_linked ? " · 출하수량·발주배분" : "") +
             " · 제품 " +
             products.length +
             " · 일수 " +
