@@ -2015,7 +2015,7 @@
         { key: "phone", label: "전화", width: "118px" },
         { key: "use", label: "사용", width: "60px", render: (row) => stateNode(row.use) },
         { key: "auth", label: "인증유무", width: "70px", render: (row) => stateNode(row.auth || "미인증") },
-        { key: "groups", label: "분류", width: "120px", render: (row) => vendorGroups(row).join(", ") }
+        { key: "groups", label: "분류", width: "120px", render: (row) => vendorClassText(row) }
       ];
     }
     if (state.module === "accounts") {
@@ -2202,6 +2202,8 @@
       return rows;
     }
     if (state.module === "vendors") {
+      const groups = itemGroupNames();
+      if (record.group && !groups.includes(record.group)) groups.unshift(record.group);
       return [
         [
           { label: "협력사코드", key: "code", edit: !!record.draft },
@@ -2210,6 +2212,7 @@
           { label: "전화", key: "phone", edit: true }
         ],
         [{ label: "협력사명", key: "name", edit: true, span: true }],
+        [{ label: "분류", key: "group", edit: true, options: groups, allowEmpty: true }],
         [{ label: "담당자", key: "contact", edit: true, span: true }],
         [{ label: "이메일", key: "email", edit: true, span: true }]
       ];
@@ -2574,6 +2577,7 @@
       contact: "",
       phone: "",
       email: "",
+      group: "",
       use: "사용",
       auth: "미인증",
       draft: true
@@ -2862,6 +2866,11 @@
       toast("이메일 형식을 확인하세요.");
       return;
     }
+    const group = String(vendor.group || "").trim();
+    if (!group) {
+      toast("분류를 선택하세요.");
+      return;
+    }
     const creating = !!vendor.draft;
     const previous = vendor.savedName || "";
     vendor.contact = String(vendor.contact || "").trim();
@@ -2874,6 +2883,7 @@
       contact: String(vendor.contact || "").trim(),
       phone: String(vendor.phone || "").trim(),
       email: email,
+      group: group,
       use: vendor.use || "사용"
     };
     const path = creating ? "/suppliers" : "/suppliers/" + encodeURIComponent(vendor.code);
@@ -3018,6 +3028,12 @@
       .sort();
     if (current && !names.includes(current)) names.unshift(current);
     return names;
+  }
+
+  function vendorClassText(vendor) {
+    const chosen = String((vendor && vendor.group) || "").trim();
+    if (chosen) return chosen;
+    return vendorGroups(vendor).join(", ");
   }
 
   function vendorGroups(vendor) {
@@ -3911,7 +3927,11 @@
       return data.vendors.filter((vendor) => {
         if (supplier && vendor.code !== supplierCompany().code) return false;
         if (filters.use && filters.use !== "전체" && vendor.use !== filters.use) return false;
-        if (filters.group && filters.group !== "전체" && !vendorGroups(vendor).includes(filters.group)) return false;
+        if (filters.group && filters.group !== "전체") {
+          const chosen = String(vendor.group || "").trim();
+          const matches = chosen ? chosen === filters.group : vendorGroups(vendor).includes(filters.group);
+          if (!matches) return false;
+        }
         if (filters.q && !(vendor.code + vendor.name + vendor.contact).toLowerCase().includes(filters.q.toLowerCase())) return false;
         return true;
       });
@@ -4091,7 +4111,7 @@
       cells[4].textContent = record.phone;
       cells[5].replaceChildren(stateNode(record.use));
       cells[6].replaceChildren(stateNode(record.auth || "미인증"));
-      cells[7].textContent = vendorGroups(record).join(", ");
+      cells[7].textContent = vendorClassText(record);
     } else if (state.module === "accounts") {
       cells[0].textContent = record.username;
       cells[1].textContent = record.name;

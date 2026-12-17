@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.tokens import require_buyer
 from app.db.session import get_db
+from app.models.catalog import ItemGroup
 from app.models.supplier import Supplier, SupplierAccount
 from app.services.audit import actor_name, add_audit
 
@@ -25,7 +26,10 @@ class SupplierBody(BaseModel):
     contact: str = ""
     phone: str = ""
     email: str = ""
+    group: str | None = None
     use: str = "사용"
+
+DEFAULT_SUPPLIER_GROUPS = ("일반구매", "치공구", "양산품")
 
 
 def db_session() -> Generator[Session, None, None]:
@@ -49,6 +53,7 @@ def to_public(row: Supplier, account: SupplierAccount | None = None) -> dict[str
         "contact": row.contact or "",
         "phone": row.phone or "",
         "email": row.email or "",
+        "group": row.group_name or "",
         "use": row.use_status,
         "auth": auth_label(account),
     }
@@ -87,6 +92,17 @@ def clean_use(value: str) -> str:
     return value
 
 
+def clean_group(db: Session, value: str) -> str:
+    group = value.strip()[:20]
+    if not group:
+        return ""
+    names = {row.name for row in db.scalars(select(ItemGroup)).all()}
+    allowed = names or set(DEFAULT_SUPPLIER_GROUPS)
+    if group not in allowed:
+        raise AppError("invalid_group", "등록된 분류를 선택하세요.")
+    return group
+
+
 def clean_email(value: str) -> str:
     email = value.strip()
     if email and (len(email) > 120 or not EMAIL_PATTERN.fullmatch(email)):
@@ -94,12 +110,14 @@ def clean_email(value: str) -> str:
     return email
 
 
-def apply_fields(row: Supplier, body: SupplierBody, *, code: str | None) -> None:
+def apply_fields(db: Session, row: Supplier, body: SupplierBody, *, code: str | None) -> None:
     row.name = clean_name(body.name)
     row.biz_no = clean_biz_no(body.bizNo)
     row.contact = body.contact.strip()[:50]
     row.phone = body.phone.strip()[:30]
     row.email = clean_email(body.email)
+    if body.group is not None:
+        row.group_name = clean_group(db, body.group)
     row.use_status = clean_use(body.use or "사용")
     if code is not None:
         row.code = code
@@ -124,7 +142,7 @@ def create_supplier(
     db: Session = Depends(db_session),
 ) -> dict[str, str]:
     row = Supplier(code="", name="", use_status="사용")
-    apply_fields(row, body, code=clean_code(body.code))
+    apply_fields(db, row, body, code=clean_code(body.code))
     db.add(row)
     add_audit(
         db,
@@ -153,7 +171,7 @@ def update_supplier(
     row = find_supplier(db, code)
     before_name = row.name
     before_use = row.use_status
-    apply_fields(row, body, code=None)
+    apply_fields(db, row, body, code=None)
     if before_use != row.use_status and before_name == row.name:
         action = "사용중지" if row.use_status == "중지" else "사용재개"
         add_audit(
