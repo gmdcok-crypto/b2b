@@ -44,6 +44,7 @@
     poVendorSelected: "",
     poItemVendor: "",
     poItemAdding: false,
+    poCatalogTab: "vendors",
     poLineDirty: {},
     poDirty: {},
     poError: "",
@@ -180,8 +181,7 @@
     if (view === "materials") return "materials";
     if (view === "psi") return "psi";
     if (view === "poform") return "poform";
-    if (view === "povendors") return "povendors";
-    if (view === "poitems") return "poitems";
+    if (view === "poitems" || view === "povendors") return "poitems";
     return "list";
   }
 
@@ -197,16 +197,16 @@
     return state.module === "orders" && state.ordersView === "poform";
   }
 
-  function isPoVendorView() {
-    return state.module === "orders" && state.ordersView === "povendors";
-  }
-
-  function isPoItemsView() {
+  function isPoCatalogView() {
     return state.module === "orders" && state.ordersView === "poitems";
   }
 
-  function isPoCatalogView() {
-    return isPoVendorView() || isPoItemsView();
+  function isPoVendorView() {
+    return isPoCatalogView() && state.poCatalogTab !== "items";
+  }
+
+  function isPoItemsView() {
+    return isPoCatalogView() && state.poCatalogTab === "items";
   }
 
   function normalizeSmdView(view) {
@@ -268,7 +268,7 @@
     }
     if (state.module === "orders" && name === "orders") {
       const nextOrdersView = options.ordersView ? normalizeOrdersView(options.ordersView) : state.ordersView;
-      if (state.ordersView === "list" && (nextOrdersView === "materials" || nextOrdersView === "psi" || nextOrdersView === "poform" || nextOrdersView === "povendors" || nextOrdersView === "poitems")) discardOrderDrafts();
+      if (state.ordersView === "list" && (nextOrdersView === "materials" || nextOrdersView === "psi" || nextOrdersView === "poform" || nextOrdersView === "poitems")) discardOrderDrafts();
     }
     if (state.module === "prices" && name !== "prices") {
       discardPriceDrafts();
@@ -288,7 +288,10 @@
       state.salesView = normalizeSalesView(options.salesView);
     }
     if (name !== "orders") state.ordersView = "list";
-    else if (options.ordersView) state.ordersView = normalizeOrdersView(options.ordersView);
+    else if (options.ordersView) {
+      state.ordersView = normalizeOrdersView(options.ordersView);
+      if (state.ordersView === "poitems") state.poCatalogTab = "vendors";
+    }
     if (name !== "smd") state.smdView = "quality";
     else if (options.smdView) state.smdView = normalizeSmdView(options.smdView);
     state.sortKey = name === "orders" && state.ordersView === "list" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : name === "sales" && state.salesView === "orders" ? "doc_no" : "code";
@@ -1151,8 +1154,6 @@
     if (materialNav) materialNav.hidden = true;
     const poNav = document.querySelector('[data-orders-view="poform"]');
     if (poNav) poNav.hidden = true;
-    const poVendorNav = document.querySelector('[data-orders-view="povendors"]');
-    if (poVendorNav) poVendorNav.hidden = true;
     const poItemsNav = document.querySelector('[data-orders-view="poitems"]');
     if (poItemsNav) poItemsNav.hidden = true;
     const smdNav = $("nav-smd");
@@ -7976,18 +7977,25 @@
     });
   }
 
+  function showPoCatalogTab(tab) {
+    const next = tab === "items" ? "items" : "vendors";
+    if (!isPoCatalogView() || state.poCatalogTab === next) return;
+    state.poCatalogTab = next;
+    if (next === "vendors") state.poItemAdding = false;
+    $("crumb").textContent = next === "items" ? "발주품목" : "발주업체";
+    renderCriteria();
+    renderCommand();
+    paintList();
+    renderStatus();
+    paintTab();
+  }
+
   function poCatalogTabs() {
     const tabs = el("div", { class: "smd-stage-tabs" });
     const vendorTab = el("button", { type: "button", class: isPoVendorView() ? "is-active" : "" }, "발주업체");
     const itemTab = el("button", { type: "button", class: isPoItemsView() ? "is-active" : "" }, "발주품목");
-    vendorTab.addEventListener("click", () => {
-      if (isPoVendorView()) return;
-      openModule("orders", { ordersView: "povendors" });
-    });
-    itemTab.addEventListener("click", () => {
-      if (isPoItemsView()) return;
-      openModule("orders", { ordersView: "poitems" });
-    });
+    vendorTab.addEventListener("click", () => showPoCatalogTab("vendors"));
+    itemTab.addEventListener("click", () => showPoCatalogTab("items"));
     tabs.append(vendorTab, itemTab);
     return tabs;
   }
