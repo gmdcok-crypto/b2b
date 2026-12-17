@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.exc import OperationalError
 
 revision: str = "20261217_02"
 down_revision: str | None = "20261217_01"
@@ -20,23 +21,26 @@ def upgrade() -> None:
     bind = op.get_bind()
     columns = {column["name"] for column in sa.inspect(bind).get_columns("po_vendors")}
     if "code" not in columns:
-        op.add_column("po_vendors", sa.Column("code", sa.String(20), nullable=False, server_default=""))
-    if bind.dialect.name == "mysql":
-        op.execute(
-            """
-            UPDATE po_vendors AS v
-            INNER JOIN suppliers AS s ON s.name = v.name
-            SET v.code = s.code
-            """
+        try:
+            op.add_column("po_vendors", sa.Column("code", sa.String(20), nullable=False, server_default=""))
+        except OperationalError as exc:
+            message = str(getattr(exc, "orig", exc))
+            if "1060" not in message and "Duplicate column" not in message:
+                raise
+            bind.rollback()
+    suppliers = {
+        (name or "").strip(): (code or "").strip()
+        for code, name in bind.execute(sa.text("SELECT code, name FROM suppliers"))
+    }
+    blank = bind.execute(sa.text("SELECT id, name FROM po_vendors WHERE code IS NULL OR code = ''")).all()
+    for vendor_id, name in blank:
+        code = suppliers.get((name or "").strip(), "")
+        if not code:
+            continue
+        bind.execute(
+            sa.text("UPDATE po_vendors SET code = :code WHERE id = :id"),
+            {"code": code[:20], "id": vendor_id},
         )
-        return
-    op.execute(
-        """
-        UPDATE po_vendors
-        SET code = (SELECT code FROM suppliers WHERE suppliers.name = po_vendors.name)
-        WHERE EXISTS (SELECT 1 FROM suppliers WHERE suppliers.name = po_vendors.name)
-        """
-    )
 
 
 def downgrade() -> None:
