@@ -98,7 +98,8 @@
           : treeKey === "orders"
             ? (state.module === "orders" && !isMaterialsView() && !isPsiView())
             : state.module === moduleName;
-        const alreadyOpen = tree && tree.classList.contains("is-open") && owns;
+        const onOrdersList = treeKey === "orders" && state.module === "orders" && state.ordersView === "list";
+        const alreadyOpen = tree && tree.classList.contains("is-open") && (treeKey === "orders" ? onOrdersList : owns);
         if (alreadyOpen) {
           setTreeOpen(treeKey, false);
           return;
@@ -106,7 +107,7 @@
         if (treeKey === "material") openModule("orders", { ordersView: owns ? state.ordersView : "materials" });
         else if (moduleName === "sales") openModule("sales", { salesView: state.module === "sales" ? state.salesView : "locations" });
         else if (moduleName === "products") openModule("products", { productView: state.module === "products" ? state.productView : "info" });
-        else if (treeKey === "orders") openModule("orders", { ordersView: owns ? state.ordersView : "list" });
+        else if (treeKey === "orders") openModule("orders", { ordersView: "list" });
         else if (moduleName === "smd") openModule("smd", { smdView: state.module === "smd" ? state.smdView : "quality" });
         else openModule(moduleName);
         return;
@@ -4300,6 +4301,15 @@
     return dateObj.getFullYear() + "년 " + (dateObj.getMonth() + 1) + "월 " + dateObj.getDate() + "일";
   }
 
+  function poVendorContactLine(name) {
+    const vendor = (data.vendors || []).find((row) => !row.draft && String(row.name || "").trim() === String(name || "").trim());
+    if (!vendor) return "";
+    const person = [String(vendor.contact || "").trim(), String(vendor.title || "").trim()].filter(Boolean).join(" ");
+    const phone = String(vendor.contactPhone || "").trim();
+    if (person && phone) return person + " : " + phone;
+    return person || phone;
+  }
+
   function buildPoPdfPage(group, days) {
     const start = parseBoardDay(state.poFrom) || today;
     const page = el("section", { class: "po-pdf-page" });
@@ -4318,7 +4328,7 @@
     top.append(el("tr", {}, [month, title, el("td", { class: "sign-cell" }, sign)]));
     const meta = el("table", { class: "po-pdf-meta" });
     meta.append(
-      el("tr", {}, [el("th", {}, "수신"), el("td", {}, group.vendor || ""), el("td", {}, "")]),
+      el("tr", {}, [el("th", {}, "수신"), el("td", {}, group.vendor || ""), el("td", {}, poVendorContactLine(group.vendor))]),
       el("tr", {}, [el("th", {}, "발신"), el("td", {}, "지에스테크"), el("td", {}, "배종완 차장 : 010-8908-7909")])
     );
     const grid = el("table", { class: "po-pdf-grid" });
