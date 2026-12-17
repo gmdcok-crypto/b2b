@@ -1224,8 +1224,9 @@
       } else if (isPoItemsView()) {
         const vendorSelect = el("select");
         vendorSelect.append(el("option", { value: "" }, "업체 선택"));
-        poVendorChoices().forEach((name) => {
-          vendorSelect.append(el("option", { value: name, selected: name === state.poItemVendor ? "selected" : null }, name));
+        poVendorChoices().forEach((vendor) => {
+          const label = vendor.code ? vendor.code + "  " + vendor.name : vendor.name;
+          vendorSelect.append(el("option", { value: vendor.name, selected: vendor.name === state.poItemVendor ? "selected" : null }, label));
         });
         vendorSelect.addEventListener("change", () => {
           state.poItemVendor = vendorSelect.value || "";
@@ -8003,16 +8004,22 @@
   }
 
   function poVendorChoices() {
-    const names = [];
+    const rows = [];
+    const seen = {};
     (state.poVendors || []).forEach((row) => {
       const name = String(row.name || "").trim();
-      if (name && names.indexOf(name) < 0) names.push(name);
+      if (!name || seen[name]) return;
+      seen[name] = true;
+      rows.push({ code: String(row.code || "").trim(), name: name });
     });
     (state.poLines || []).forEach((row) => {
       const name = String(row.vendor || "").trim();
-      if (name && names.indexOf(name) < 0) names.push(name);
+      if (!name || seen[name]) return;
+      seen[name] = true;
+      const supplier = (data.vendors || []).find((vendor) => String(vendor.name || "").trim() === name);
+      rows.push({ code: supplier ? String(supplier.code || "").trim() : "", name: name });
     });
-    return names;
+    return rows;
   }
 
   function poVendorRows() {

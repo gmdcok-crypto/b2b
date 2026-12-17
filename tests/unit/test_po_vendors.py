@@ -22,7 +22,9 @@ def test_vendor_add_uses_supplier_and_delete_removes_items() -> None:
         db.commit()
         saved = save_po_vendors(db, [PoVendorBody(code="at", name="다른이름", sort=1)], [])
         db.commit()
-        assert [(row.code, row.name) for row in saved] == [("AT", "대한오토텍")]
+        supplier = db.scalar(select(Supplier).where(Supplier.code == "AT"))
+        assert supplier is not None
+        assert [(row.supplier_id, row.code, row.name) for row in saved] == [(supplier.id, "AT", "대한오토텍")]
         db.add(PoSheetLine(vendor="대한오토텍", item_code="40009429-2", item_name="RIVET", sort_order=1))
         db.commit()
 
@@ -44,6 +46,24 @@ def test_vendor_name_must_be_unique() -> None:
             assert exc.code == "duplicate_vendor"
         else:
             raise AssertionError("duplicate vendor was accepted")
+
+
+def test_vendor_follows_supplier_rename() -> None:
+    with _session() as db:
+        supplier = Supplier(code="AT", name="대한오토텍", use_status="사용")
+        db.add(supplier)
+        db.commit()
+        saved = save_po_vendors(db, [PoVendorBody(code="AT", sort=1)], [])
+        db.add(PoSheetLine(vendor="대한오토텍", item_code="40009429-2", item_name="RIVET", sort_order=1))
+        db.commit()
+        supplier.name = "대한오토텍(주)"
+        db.commit()
+        again = save_po_vendors(db, [PoVendorBody(id=saved[0].id, code="AT", name="대한오토텍", sort=1)], [])
+        db.commit()
+        assert again[0].name == "대한오토텍(주)"
+        assert again[0].code == "AT"
+        line = db.scalar(select(PoSheetLine))
+        assert line is not None and line.vendor == "대한오토텍(주)"
 
 
 def test_vendor_must_be_an_active_supplier() -> None:

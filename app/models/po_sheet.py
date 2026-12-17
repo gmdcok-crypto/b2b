@@ -12,11 +12,12 @@ from app.db.base import Base
 
 
 class PoVendor(Base):
-    """발주서에 쓰는 업체. 협력사 코드로 고르고, 품목 행과는 업체명으로 연결한다."""
+    """발주에 포함하는 협력사. 코드와 업체명은 협력사 마스터에 있는 값을 쓴다."""
 
     __tablename__ = "po_vendors"
 
     id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    supplier_id: Mapped[int | None] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), nullable=True)
     code: Mapped[str] = mapped_column(String(20), default="", server_default="")
     name: Mapped[str] = mapped_column(String(100), unique=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
