@@ -85,14 +85,20 @@
       if (button.dataset.treeToggle) {
         const treeKey = button.dataset.treeToggle;
         const tree = document.querySelector('.nav-tree[data-tree="' + treeKey + '"]');
-        const alreadyOpen = tree && tree.classList.contains("is-open") && state.module === moduleName;
+        const owns = treeKey === "material"
+          ? (isMaterialsView() || isPsiView())
+          : treeKey === "orders"
+            ? (state.module === "orders" && !isMaterialsView() && !isPsiView())
+            : state.module === moduleName;
+        const alreadyOpen = tree && tree.classList.contains("is-open") && owns;
         if (alreadyOpen) {
           setTreeOpen(treeKey, false);
           return;
         }
-        if (moduleName === "sales") openModule("sales", { salesView: state.module === "sales" ? state.salesView : "locations" });
+        if (treeKey === "material") openModule("orders", { ordersView: owns ? state.ordersView : "materials" });
+        else if (moduleName === "sales") openModule("sales", { salesView: state.module === "sales" ? state.salesView : "locations" });
         else if (moduleName === "products") openModule("products", { productView: state.module === "products" ? state.productView : "info" });
-        else if (moduleName === "orders") openModule("orders", { ordersView: state.module === "orders" ? state.ordersView : "list" });
+        else if (treeKey === "orders") openModule("orders", { ordersView: owns ? state.ordersView : "list" });
         else if (moduleName === "smd") openModule("smd", { smdView: state.module === "smd" ? state.smdView : "quality" });
         else openModule(moduleName);
         return;
@@ -218,7 +224,9 @@
       } else if (button.dataset.smdView) {
         active = state.module === "smd" && state.smdView === button.dataset.smdView;
       } else if (button.classList.contains("nav-parent")) {
-        active = button.dataset.module === state.module;
+        if (button.dataset.treeToggle === "material") active = isMaterialsView() || isPsiView();
+        else if (button.dataset.treeToggle === "orders") active = state.module === "orders" && !isMaterialsView() && !isPsiView();
+        else active = button.dataset.module === state.module;
       } else {
         active = button.dataset.module === state.module;
       }
@@ -226,7 +234,8 @@
     });
     setTreeOpen("sales", state.module === "sales");
     setTreeOpen("products", state.module === "products");
-    setTreeOpen("orders", state.module === "orders");
+    setTreeOpen("orders", state.module === "orders" && !isMaterialsView() && !isPsiView());
+    setTreeOpen("material", isMaterialsView() || isPsiView());
     setTreeOpen("smd", state.module === "smd");
   }
 
@@ -965,6 +974,7 @@
       if (node) node.hidden = !!on;
     };
     hide($("nav-orders"), smdOnly);
+    hide($("nav-material"), smdOnly);
     hide(document.querySelector('.nav > .nav-item[data-module="prices"]'), smdOnly);
     hide(document.querySelector('.nav > .nav-item[data-module="items"]'), smdOnly);
     hide($("nav-products"), smdOnly);
@@ -1068,7 +1078,7 @@
         el("p", {}, "4. 제품은 회사((주)지에스테크·지엠에스이모빌리티(주))별 생산품이며 BOM 기준으로 씁니다."),
         el("p", {}, "5. 영업 탭에서 입고처·프로젝트·수주(EDI PDF)를 관리합니다. 수주는 PDF 불러오기로 스케줄 테이블을 등록합니다."),
         el("p", {}, "6. SMD 양품관리: 일반 프로젝트는 SMD 단일 표, BEV3만 1차·2차기입입니다. 저장 시 PSI 소요에 반영됩니다."),
-        el("p", {}, "7. 발주 > PSI 관리: 양산품·부자재 입고·재고를 기입합니다. 소요량은 SMD(조립·불량)에서 자동 반영됩니다."),
+        el("p", {}, "7. 소재 > PSI 관리: 양산품·부자재 입고·재고를 기입합니다. 소요량은 SMD(조립·불량)에서 자동 반영됩니다."),
         el("p", {}, "8. 마감 메뉴에서 월별 마감을 관리합니다."),
         el("p", {}, "9. 최초 관리자만 시드하고, 담당·승인자는 계정 메뉴에서 만듭니다.")
       );
@@ -1097,10 +1107,8 @@
     if (salesNav) salesNav.hidden = true;
     const productsNav = $("nav-products");
     if (productsNav) productsNav.hidden = true;
-    const materialsNav = document.querySelector('[data-orders-view="materials"]');
-    if (materialsNav) materialsNav.hidden = true;
-    const psiNav = document.querySelector('[data-orders-view="psi"]');
-    if (psiNav) psiNav.hidden = true;
+    const materialNav = $("nav-material");
+    if (materialNav) materialNav.hidden = true;
     const poNav = document.querySelector('[data-orders-view="poform"]');
     if (poNav) poNav.hidden = true;
     const poItemsNav = document.querySelector('[data-orders-view="poitems"]');
