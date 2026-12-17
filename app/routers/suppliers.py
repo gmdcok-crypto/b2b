@@ -30,6 +30,7 @@ class SupplierBody(BaseModel):
     use: str = "사용"
 
 DEFAULT_SUPPLIER_GROUPS = ("일반구매", "치공구", "양산품")
+GROUP_CODE_PREFIX = {"일반구매": "V", "치공구": "T", "양산": "P", "양산품": "P"}
 
 
 def db_session() -> Generator[Session, None, None]:
@@ -103,6 +104,12 @@ def clean_group(db: Session, value: str) -> str:
     return group
 
 
+def ensure_code_prefix(code: str, group: str) -> None:
+    prefix = GROUP_CODE_PREFIX.get(group)
+    if prefix and not code.startswith(prefix + "-"):
+        raise AppError("invalid_code", group + " 분류의 협력사코드는 " + prefix + "로 시작합니다.")
+
+
 def clean_email(value: str) -> str:
     email = value.strip()
     if email and (len(email) > 120 or not EMAIL_PATTERN.fullmatch(email)):
@@ -143,6 +150,7 @@ def create_supplier(
 ) -> dict[str, str]:
     row = Supplier(code="", name="", use_status="사용")
     apply_fields(db, row, body, code=clean_code(body.code))
+    ensure_code_prefix(row.code, row.group_name)
     db.add(row)
     add_audit(
         db,

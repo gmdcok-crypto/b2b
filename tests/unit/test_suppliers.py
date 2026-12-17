@@ -56,7 +56,7 @@ def test_create_supplier_then_list_only_saved_row(supplier_client: TestClient) -
 def test_create_supplier_stores_selected_group(supplier_client: TestClient) -> None:
     created = supplier_client.post(
         "/suppliers",
-        json={"code": "V-0002", "name": "분류협력사", "group": "양산품"},
+        json={"code": "P-0002", "name": "분류협력사", "group": "양산품"},
     )
     assert created.status_code == 201
     assert created.json()["group"] == "양산품"
@@ -69,6 +69,19 @@ def test_create_supplier_stores_selected_group(supplier_client: TestClient) -> N
     )
     assert rejected.status_code == 400
     assert rejected.json()["message"] == "등록된 분류를 선택하세요."
+
+    mismatch = supplier_client.post(
+        "/suppliers",
+        json={"code": "V-0004", "name": "접두불일치", "group": "치공구"},
+    )
+    assert mismatch.status_code == 400
+    assert mismatch.json()["message"] == "치공구 분류의 협력사코드는 T로 시작합니다."
+    matched = supplier_client.post(
+        "/suppliers",
+        json={"code": "T-0001", "name": "치공구업체", "group": "치공구"},
+    )
+    assert matched.status_code == 201
+    assert matched.json()["code"] == "T-0001"
 
 
 def test_duplicate_supplier_code_is_rejected(supplier_client: TestClient) -> None:

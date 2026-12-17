@@ -2203,7 +2203,8 @@
     }
     if (state.module === "vendors") {
       const groups = itemGroupNames();
-      if (record.group && !groups.includes(record.group)) groups.unshift(record.group);
+      const shown = supplierGroupName(record);
+      if (shown && !groups.includes(shown)) groups.unshift(shown);
       return [
         [
           { label: "협력사코드", key: "code", edit: !!record.draft },
@@ -2212,7 +2213,15 @@
           { label: "전화", key: "phone", edit: true }
         ],
         [{ label: "협력사명", key: "name", edit: true, span: true }],
-        [{ label: "분류", key: "group", edit: true, options: groups, allowEmpty: true }],
+        [{
+          label: "분류",
+          key: "group",
+          edit: true,
+          options: groups,
+          allowEmpty: true,
+          selected: shown,
+          after: (row) => assignVendorCode(row)
+        }],
         [{ label: "담당자", key: "contact", edit: true, span: true }],
         [{ label: "이메일", key: "email", edit: true, span: true }]
       ];
@@ -2564,14 +2573,14 @@
 
   function newVendor() {
     const current = selectedVendor();
-    if (current && current.draft && !String(current.code || "").trim()) {
-      const input = $("composite").querySelector('[data-field="code"]');
+    if (current && current.draft && !String(current.group || "").trim()) {
+      const input = $("composite").querySelector('[data-field="group"]');
       if (input) input.focus();
       return;
     }
     const vendor = {
       tempId: "VNEW-" + vendorSeq++,
-      code: nextVendorCode(),
+      code: "",
       name: "",
       bizNo: "",
       contact: "",
@@ -2587,18 +2596,41 @@
     renderCriteria();
     state.selectedId = vendor.tempId;
     renderWorkspace();
-    toast("협력사 등록을 열었습니다. 협력사명을 입력한 뒤 저장하세요.");
-    const input = $("composite").querySelector('[data-field="name"]');
+    toast("분류를 선택하면 협력사코드가 만들어집니다.");
+    const input = $("composite").querySelector('[data-field="group"]');
     if (input) input.focus();
   }
 
-  function nextVendorCode() {
+  function vendorCodePrefix(group) {
+    const name = String(group || "").trim();
+    if (name === "치공구") return "T";
+    if (name === "일반구매") return "V";
+    if (name === "양산" || name === "양산품") return "P";
+    return "";
+  }
+
+  function nextVendorCode(prefix, except) {
+    const head = String(prefix || "").toUpperCase();
     let max = 0;
+    const pattern = new RegExp("^" + head + "-(\\d+)$");
     data.vendors.forEach((vendor) => {
-      const match = String(vendor.code || "").toUpperCase().match(/^V-(\d+)$/);
+      if (vendor === except) return;
+      const match = String(vendor.code || "").toUpperCase().match(pattern);
       if (match) max = Math.max(max, Number(match[1]));
     });
-    return "V-" + String(max + 1).padStart(4, "0");
+    return head + "-" + String(max + 1).padStart(4, "0");
+  }
+
+  function assignVendorCode(vendor) {
+    if (!vendor || !vendor.draft) return;
+    const prefix = vendorCodePrefix(vendor.group);
+    if (!prefix) return;
+    const current = String(vendor.code || "").toUpperCase();
+    if (current.indexOf(prefix + "-") === 0) return;
+    vendor.code = nextVendorCode(prefix, vendor);
+    const input = $("composite").querySelector('[data-field="code"]');
+    if (input) input.value = vendor.code;
+    syncListRow(vendor);
   }
 
   function closeNotice() {
@@ -2866,12 +2898,17 @@
       toast("이메일 형식을 확인하세요.");
       return;
     }
-    const group = String(vendor.group || "").trim();
+    const group = String(vendor.group || "").trim() || supplierGroupName(vendor);
     if (!group) {
       toast("분류를 선택하세요.");
       return;
     }
     const creating = !!vendor.draft;
+    const prefix = vendorCodePrefix(group);
+    if (creating && prefix && code.indexOf(prefix + "-") !== 0) {
+      toast(group + " 분류의 협력사코드는 " + prefix + "로 시작합니다.");
+      return;
+    }
     const previous = vendor.savedName || "";
     vendor.contact = String(vendor.contact || "").trim();
     vendor.phone = String(vendor.phone || "").trim();
@@ -3030,8 +3067,15 @@
     return names;
   }
 
-  function vendorClassText(vendor) {
+  function supplierGroupName(vendor) {
     const chosen = String((vendor && vendor.group) || "").trim();
+    if (chosen) return chosen;
+    const derived = vendorGroups(vendor);
+    return derived.length === 1 ? derived[0] : "";
+  }
+
+  function vendorClassText(vendor) {
+    const chosen = supplierGroupName(vendor);
     if (chosen) return chosen;
     return vendorGroups(vendor).join(", ");
   }
@@ -5822,11 +5866,13 @@
   }
   function fieldSelect(record, field) {
     const node = el("select", { "data-field": field.key });
+    const current = field.selected != null ? String(field.selected) : String(record[field.key] || "");
     const options = field.allowEmpty ? [""].concat(field.options) : field.options.slice();
     options.forEach((option) => {
       const label = option === "" ? "선택" : option;
-      node.append(el("option", { value: option, selected: option === (record[field.key] || "") ? "selected" : null }, label));
+      node.append(el("option", { value: option }, label));
     });
+    node.value = options.includes(current) ? current : "";
     node.addEventListener("change", () => {
       record[field.key] = node.value;
       if (typeof field.after === "function") field.after(record);
