@@ -38,6 +38,12 @@
     poLines: null,
     poDeleted: [],
     poSelected: "",
+    poVendors: null,
+    poVendorDirty: {},
+    poVendorDeleted: [],
+    poVendorSelected: "",
+    poItemVendor: "",
+    poItemAdding: false,
     poLineDirty: {},
     poDirty: {},
     poError: "",
@@ -174,6 +180,7 @@
     if (view === "materials") return "materials";
     if (view === "psi") return "psi";
     if (view === "poform") return "poform";
+    if (view === "povendors") return "povendors";
     if (view === "poitems") return "poitems";
     return "list";
   }
@@ -190,8 +197,16 @@
     return state.module === "orders" && state.ordersView === "poform";
   }
 
+  function isPoVendorView() {
+    return state.module === "orders" && state.ordersView === "povendors";
+  }
+
   function isPoItemsView() {
     return state.module === "orders" && state.ordersView === "poitems";
+  }
+
+  function isPoCatalogView() {
+    return isPoVendorView() || isPoItemsView();
   }
 
   function normalizeSmdView(view) {
@@ -253,7 +268,7 @@
     }
     if (state.module === "orders" && name === "orders") {
       const nextOrdersView = options.ordersView ? normalizeOrdersView(options.ordersView) : state.ordersView;
-      if (state.ordersView === "list" && (nextOrdersView === "materials" || nextOrdersView === "psi" || nextOrdersView === "poform" || nextOrdersView === "poitems")) discardOrderDrafts();
+      if (state.ordersView === "list" && (nextOrdersView === "materials" || nextOrdersView === "psi" || nextOrdersView === "poform" || nextOrdersView === "povendors" || nextOrdersView === "poitems")) discardOrderDrafts();
     }
     if (state.module === "prices" && name !== "prices") {
       discardPriceDrafts();
@@ -284,7 +299,7 @@
       state.filters = {};
     }
     syncNavTree();
-    $("crumb").textContent = isMaterialsView() ? "소재관리" : isPsiView() ? "PSI 관리" : isPoFormView() ? "발주서" : isPoItemsView() ? "발주품목" : isSmdQualityView() ? "양품관리" : TITLES[name];
+    $("crumb").textContent = isMaterialsView() ? "소재관리" : isPsiView() ? "PSI 관리" : isPoFormView() ? "발주서" : isPoVendorView() ? "발주업체" : isPoItemsView() ? "발주품목" : isSmdQualityView() ? "양품관리" : TITLES[name];
     renderCriteria();
     state.selectedId = firstId(filtered());
     if (name === "products" && state.productView === "bom") {
@@ -309,7 +324,10 @@
       ensurePoRange();
       loadPoSheet(false);
     }
-    if (isPoItemsView()) loadPoLines(false);
+    if (isPoCatalogView()) {
+      loadPoVendors(false);
+      loadPoLines(false);
+    }
     if (isPsiView()) {
       ensurePsiRange();
       if (!state.psiProject) {
@@ -403,11 +421,30 @@
           { label: "PDF", enable: () => (state.poLines || []).length > 0, run: savePoFormPdf }
         ];
       }
+      if (isPoVendorView()) {
+        const dirty = Object.keys(state.poVendorDirty).length + (state.poVendorDeleted || []).length;
+        return [
+          { label: "조회", kind: "primary", run: () => loadPoVendors(true) },
+          { label: "추가", run: addPoVendor },
+          {
+            label: "삭제",
+            kind: "danger",
+            enable: () => !!state.poVendorSelected,
+            run: deletePoVendor
+          },
+          {
+            label: dirty ? "저장(" + dirty + ")" : "저장",
+            kind: dirty ? "primary" : "",
+            enable: () => dirty > 0,
+            run: savePoVendors
+          }
+        ];
+      }
       if (isPoItemsView()) {
         const dirty = Object.keys(state.poLineDirty).length + (state.poDeleted || []).length;
         return [
           { label: "조회", kind: "primary", run: () => loadPoLines(true) },
-          { label: "추가", run: addPoLine },
+          { label: "추가", enable: () => !!String(state.poItemVendor || "").trim(), run: beginPoItemAdd },
           {
             label: "삭제",
             kind: "danger",
@@ -421,7 +458,7 @@
             run: savePoLines
           },
           "|",
-          { label: "인쇄", enable: () => (state.poLines || []).length > 0, run: printCurrent }
+          { label: "인쇄", enable: () => poItemRows().length > 0, run: printCurrent }
         ];
       }
       if (isMaterialsView()) {
@@ -925,7 +962,10 @@
       if (isPsiView()) loadPsiBoard(false);
       if (isSmdQualityView()) loadSmdBoard(false);
       if (isPoFormView()) loadPoSheet(false);
-      if (isPoItemsView()) loadPoLines(false);
+      if (isPoCatalogView()) {
+        loadPoVendors(false);
+        loadPoLines(false);
+      }
     });
   }
 
@@ -1111,6 +1151,8 @@
     if (materialNav) materialNav.hidden = true;
     const poNav = document.querySelector('[data-orders-view="poform"]');
     if (poNav) poNav.hidden = true;
+    const poVendorNav = document.querySelector('[data-orders-view="povendors"]');
+    if (poVendorNav) poVendorNav.hidden = true;
     const poItemsNav = document.querySelector('[data-orders-view="poitems"]');
     if (poItemsNav) poItemsNav.hidden = true;
     const smdNav = $("nav-smd");
@@ -1175,11 +1217,23 @@
           field("업체", textInput("vendor", "vendor", "")),
           field("검색", searchInput("q", "품번, 품명"))
         );
+      } else if (isPoVendorView()) {
+        box.append(field("검색", searchInput("q", "업체명")));
       } else if (isPoItemsView()) {
-        box.append(
-          field("업체", textInput("vendor", "vendor", "")),
-          field("검색", searchInput("q", "품번, 품명"))
-        );
+        const vendorSelect = el("select");
+        vendorSelect.append(el("option", { value: "" }, "업체 선택"));
+        poVendorChoices().forEach((name) => {
+          vendorSelect.append(el("option", { value: name, selected: name === state.poItemVendor ? "selected" : null }, name));
+        });
+        vendorSelect.addEventListener("change", () => {
+          state.poItemVendor = vendorSelect.value || "";
+          state.poItemAdding = false;
+          state.poSelected = "";
+          paintList();
+          renderCommand();
+          renderStatus();
+        });
+        box.append(field("업체", vendorSelect), field("검색", searchInput("q", "품번, 품명")));
       } else if (isMaterialsView()) {
         ensureMaterialRange();
         const projectNames = materialProjectNames();
@@ -1394,7 +1448,7 @@
       paintTab();
       return;
     }
-    if (isSmdQualityView() || isMaterialsView() || isPsiView() || isPoFormView() || isPoItemsView() || (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare"))) {
+    if (isSmdQualityView() || isMaterialsView() || isPsiView() || isPoFormView() || isPoCatalogView() || (state.module === "sales" && (state.salesView === "weeks" || state.salesView === "compare"))) {
       const list = pane("list-pane week-board-pane", listCaption(), "list-cap");
       list.style.flexBasis = "100%";
       root.append(list);
@@ -1420,8 +1474,8 @@
       paintPoForm(host);
       return;
     }
-    if (isPoItemsView()) {
-      paintPoItems(host);
+    if (isPoCatalogView()) {
+      paintPoCatalog(host);
       return;
     }
     if (isSmdQualityView()) {
@@ -4078,6 +4132,7 @@
           : state.salesView === "revisions" ? "설변관리" : "입고처";
     }
     if (isPoFormView()) text = poRangeTitle() + poNumberSuffix();
+    else if (isPoVendorView()) text = "발주업체";
     else if (isPoItemsView()) text = "발주품목";
     tab.replaceChildren(el("span", {}, text));
   }
@@ -4088,8 +4143,10 @@
     const pending = pendingPriceRequests();
     let left = isPoFormView()
       ? poRangeTitle() + poNumberSuffix() + " · " + poGridRows().length + "행"
-      : isPoItemsView()
-        ? filteredPoRows().length + "건"
+      : isPoVendorView()
+        ? poVendorRows().length + "곳"
+        : isPoItemsView()
+        ? poItemRows().length + "건"
         : rows.length + "건";
     if (record && state.module === "orders") left += "  ·  " + (record.id || "신규") + "  ·  공급가액 " + money(orderAmount(record));
     else if (record && state.module === "prices") left += "  ·  " + record.code + "  ·  " + money(record.price);
@@ -4350,9 +4407,9 @@
       return;
     }
     if (isPoItemsView()) {
-      const rows = filteredPoRows();
+      const rows = poItemRows();
       root.append(el("h1", {}, "발주품목"));
-      root.append(el("div", { class: "print-meta" }, el("span", {}, "품목 " + rows.length)));
+      root.append(el("div", { class: "print-meta" }, el("span", {}, (state.poItemVendor || "업체") + " · 품목 " + rows.length)));
       root.append(buildPoLineTable(rows, false));
       window.print();
       return;
@@ -7681,16 +7738,49 @@
     return table;
   }
 
-  function addPoLine() {
+  function beginPoItemAdd() {
+    const vendor = String(state.poItemVendor || "").trim();
+    if (!vendor) {
+      toast("업체를 선택하세요.");
+      return;
+    }
+    if (!poHandledItems(vendor).length) {
+      toast("이 업체의 취급품목이 없습니다.");
+      state.poItemAdding = false;
+      paintList();
+      return;
+    }
+    state.poItemAdding = true;
+    paintList();
+  }
+
+  function confirmPoItemAdd() {
+    const vendor = String(state.poItemVendor || "").trim();
+    const pick = document.querySelector("[data-po-item-pick]");
+    const code = pick ? String(pick.value || "").trim() : "";
+    if (!vendor) {
+      toast("업체를 선택하세요.");
+      return;
+    }
+    if (!code) {
+      toast("추가할 품목을 선택하세요.");
+      return;
+    }
+    const exists = (state.poLines || []).some((row) => String(row.vendor || "").trim() === vendor && normalizeItemCode(row.code) === normalizeItemCode(code));
+    if (exists) {
+      toast("이미 발주품목에 있는 품목입니다.");
+      return;
+    }
     if (!state.poLines) state.poLines = [];
-    const row = { id: "new-" + Date.now(), vendor: "", code: "", name: "", isNew: true };
+    const chosen = poHandledItems(vendor).find((item) => item.code === code);
+    const row = { id: "new-" + Date.now(), vendor: vendor, code: code, name: (chosen && chosen.name) || poItemName(code) || "", isNew: true };
     state.poLines.push(row);
     state.poLineDirty[String(row.id)] = true;
     state.poSelected = String(row.id);
+    state.poItemAdding = false;
     paintList();
     renderCommand();
-    const input = document.querySelector("table.po-lines tr.is-selected input");
-    if (input) input.focus();
+    renderStatus();
   }
 
   function deletePoLine() {
@@ -7720,7 +7810,7 @@
       wrap.append(el("div", { class: "material-empty" }, "조회할 기간을 확인해 주세요."));
     } else {
       const rows = poGridRows();
-      if (!rows.length) wrap.append(el("div", { class: "material-empty" }, "표시할 품목이 없습니다. 발주품목 메뉴에서 업체를 추가하세요."));
+      if (!rows.length) wrap.append(el("div", { class: "material-empty" }, "표시할 품목이 없습니다. 발주업체에서 업체를 추가한 뒤 발주품목을 넣으세요."));
       else wrap.append(buildPoSheetTable(rows, days, true));
     }
     host.replaceChildren(wrap);
@@ -7886,24 +7976,343 @@
     });
   }
 
-  function paintPoItems(host) {
+  function poCatalogTabs() {
+    const tabs = el("div", { class: "smd-stage-tabs" });
+    const vendorTab = el("button", { type: "button", class: isPoVendorView() ? "is-active" : "" }, "발주업체");
+    const itemTab = el("button", { type: "button", class: isPoItemsView() ? "is-active" : "" }, "발주품목");
+    vendorTab.addEventListener("click", () => {
+      if (isPoVendorView()) return;
+      openModule("orders", { ordersView: "povendors" });
+    });
+    itemTab.addEventListener("click", () => {
+      if (isPoItemsView()) return;
+      openModule("orders", { ordersView: "poitems" });
+    });
+    tabs.append(vendorTab, itemTab);
+    return tabs;
+  }
+
+  function poVendorChoices() {
+    const names = [];
+    (state.poVendors || []).forEach((row) => {
+      const name = String(row.name || "").trim();
+      if (name && names.indexOf(name) < 0) names.push(name);
+    });
+    (state.poLines || []).forEach((row) => {
+      const name = String(row.vendor || "").trim();
+      if (name && names.indexOf(name) < 0) names.push(name);
+    });
+    return names;
+  }
+
+  function poVendorRows() {
+    const q = String((state.filters && state.filters.q) || "").trim().toLowerCase();
+    return (state.poVendors || []).filter((row) => !q || String(row.name || "").toLowerCase().includes(q));
+  }
+
+  function poItemRows() {
+    const vendor = String(state.poItemVendor || "").trim();
+    const q = String((state.filters && state.filters.q) || "").trim().toLowerCase();
+    if (!vendor) return [];
+    return (state.poLines || []).filter((row) => {
+      if (String(row.vendor || "").trim() !== vendor) return false;
+      if (!String(row.code || "").trim() && !row.isNew) return false;
+      if (!q) return true;
+      return (String(row.code || "") + " " + String(row.name || "")).toLowerCase().includes(q);
+    });
+  }
+
+  function poHandledItems(vendor) {
+    const name = String(vendor || "").trim();
+    const have = {};
+    (state.poLines || []).forEach((row) => {
+      if (String(row.vendor || "").trim() !== name) return;
+      const key = normalizeItemCode(row.code);
+      if (key) have[key] = true;
+    });
+    const prices = (data.prices || []).filter((price) => !price.draft && String(price.vendor || "").trim() === name && price.code);
+    const active = prices.filter((price) => price.status === "적용중");
+    const source = active.length ? active : prices.filter((price) => price.status !== "종료");
+    const seen = {};
+    const rows = [];
+    source.forEach((price) => {
+      const key = normalizeItemCode(price.code);
+      if (!key || have[key] || seen[key]) return;
+      seen[key] = true;
+      rows.push({ code: price.code, name: poItemName(price.code) || price.name || "" });
+    });
+    rows.sort((a, b) => String(a.code).localeCompare(String(b.code)));
+    return rows;
+  }
+
+  function paintPoCatalog(host) {
     const wrap = el("div");
-    if (!state.poLines) {
-      wrap.append(el("div", { class: "material-empty" }, "발주품목을 불러오는 중입니다."));
-    } else if (state.poError) {
-      wrap.append(el("div", { class: "material-empty" }, state.poError));
-    } else {
-      const rows = filteredPoRows();
-      if (!rows.length) wrap.append(el("div", { class: "material-empty" }, "표시할 품목이 없습니다. 추가로 넣을 수 있습니다."));
-      wrap.append(buildPoLineTable(rows, true));
-    }
+    wrap.append(poCatalogTabs());
+    if (isPoVendorView()) paintPoVendorBody(wrap);
+    else paintPoItemBody(wrap);
     host.replaceChildren(wrap);
     const meta = document.querySelector(".list-pane .cap-meta");
-    if (meta) {
-      const count = state.poLines ? filteredPoRows().length : 0;
-      const dirty = Object.keys(state.poLineDirty).length + (state.poDeleted || []).length;
-      meta.textContent = "업체 · 품번 · 품명 · 발주서에 반영" + (count ? " · " + count + "행" : "") + (dirty ? " · 미저장 " + dirty : "");
+    if (!meta) return;
+    if (isPoVendorView()) {
+      const dirty = Object.keys(state.poVendorDirty).length + (state.poVendorDeleted || []).length;
+      meta.textContent = "발주업체" + (state.poVendors ? " · " + poVendorRows().length + "곳" : "") + (dirty ? " · 미저장 " + dirty : "");
+      return;
     }
+    const dirty = Object.keys(state.poLineDirty).length + (state.poDeleted || []).length;
+    const vendor = String(state.poItemVendor || "").trim();
+    meta.textContent = "발주품목" + (vendor ? " · " + vendor : "") + (state.poLines ? " · " + poItemRows().length + "품목" : "") + (dirty ? " · 미저장 " + dirty : "");
+  }
+
+  function paintPoVendorBody(wrap) {
+    if (!state.poVendors) {
+      wrap.append(el("div", { class: "material-empty" }, "발주업체를 불러오는 중입니다."));
+      return;
+    }
+    if (state.poVendorError) {
+      wrap.append(el("div", { class: "material-empty" }, state.poVendorError));
+      return;
+    }
+    const rows = poVendorRows();
+    if (!rows.length) wrap.append(el("div", { class: "material-empty" }, "표시할 업체가 없습니다. 추가로 넣을 수 있습니다."));
+    wrap.append(buildPoVendorTable(rows));
+  }
+
+  function buildPoVendorTable(rows) {
+    const table = el("table", { class: "grid po-vendors" });
+    const head = el("tr");
+    head.append(el("th", {}, "업체명"));
+    table.append(el("thead", {}, head));
+    const body = el("tbody");
+    rows.forEach((row) => {
+      const selected = String(state.poVendorSelected || "") === String(row.id);
+      const tr = el("tr", { class: selected ? "is-selected" : null });
+      tr.addEventListener("click", () => {
+        state.poVendorSelected = String(row.id);
+        const host = tr.closest("tbody");
+        if (!host) return;
+        host.querySelectorAll("tr").forEach((node) => node.classList.remove("is-selected"));
+        tr.classList.add("is-selected");
+        renderCommand();
+      });
+      const input = el("input", { type: "text", "data-key": "name", value: row.name || "" });
+      if (state.poVendorDirty[String(row.id)]) input.classList.add("is-dirty");
+      const selectRow = () => {
+        state.poVendorSelected = String(row.id);
+        const host = tr.closest("tbody");
+        if (host) host.querySelectorAll("tr").forEach((node) => node.classList.remove("is-selected"));
+        tr.classList.add("is-selected");
+        renderCommand();
+      };
+      input.addEventListener("focus", selectRow);
+      input.addEventListener("click", (event) => {
+        event.stopPropagation();
+        selectRow();
+      });
+      input.addEventListener("input", () => {
+        row.name = input.value;
+        state.poVendorDirty[String(row.id)] = true;
+        input.classList.add("is-dirty");
+        renderCommand();
+      });
+      tr.append(el("td", {}, input));
+      body.append(tr);
+    });
+    table.append(body);
+    return table;
+  }
+
+  function addPoVendor() {
+    if (!state.poVendors) state.poVendors = [];
+    const row = { id: "new-" + Date.now(), name: "", savedName: "", isNew: true };
+    state.poVendors.push(row);
+    state.poVendorDirty[String(row.id)] = true;
+    state.poVendorSelected = String(row.id);
+    paintList();
+    renderCommand();
+    const input = document.querySelector("table.po-vendors tr.is-selected input");
+    if (input) input.focus();
+  }
+
+  function deletePoVendor() {
+    const id = String(state.poVendorSelected || "");
+    const row = (state.poVendors || []).find((item) => String(item.id) === id);
+    if (!row) {
+      toast("삭제할 업체를 선택하세요.");
+      return;
+    }
+    if (!row.isNew) state.poVendorDeleted.push(Number(row.id));
+    delete state.poVendorDirty[id];
+    state.poVendors = state.poVendors.filter((item) => String(item.id) !== id);
+    if (String(state.poItemVendor || "").trim() === String(row.savedName || row.name || "").trim()) state.poItemVendor = "";
+    state.poVendorSelected = "";
+    paintList();
+    renderCriteria();
+    renderCommand();
+  }
+
+  function applyPoVendors(body) {
+    state.poVendors = (body.vendors || []).map((row) => ({
+      id: row.id,
+      name: row.name || "",
+      savedName: row.name || ""
+    }));
+    state.poVendorDirty = {};
+    state.poVendorDeleted = [];
+    state.poVendorSelected = "";
+    state.poVendorError = "";
+  }
+
+  function loadPoVendors(force) {
+    if (!force && Array.isArray(state.poVendors) && !state.poVendorError) {
+      if (isPoCatalogView()) {
+        paintList();
+        renderCommand();
+      }
+      return Promise.resolve(state.poVendors);
+    }
+    return fetch(apiBase() + "/po-sheet/vendors", { headers: authHeaders(false) })
+      .then(async (response) => {
+        if (response.status === 401 || response.status === 403) {
+          forceLogout();
+          throw new Error("다시 로그인하세요.");
+        }
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "발주업체를 불러오지 못했습니다.");
+        return body;
+      })
+      .then((body) => {
+        applyPoVendors(body);
+        if (isPoCatalogView()) {
+          paintList();
+          renderCriteria();
+          renderCommand();
+          renderStatus();
+        }
+        return state.poVendors;
+      })
+      .catch((err) => {
+        if (!Array.isArray(state.poVendors)) state.poVendors = [];
+        state.poVendorError = (err && err.message) || "발주업체를 불러오지 못했습니다.";
+        if (isPoCatalogView()) paintList();
+        toast(state.poVendorError);
+        return Promise.reject(err);
+      });
+  }
+
+  function savePoVendors() {
+    const vendors = (state.poVendors || []).map((row, index) => ({
+      id: row.isNew ? null : row.id,
+      name: String(row.name || "").trim(),
+      sort: index + 1
+    }));
+    if (vendors.some((row) => row.id && !row.name)) {
+      toast("업체명을 입력하세요.");
+      return;
+    }
+    const names = {};
+    for (let index = 0; index < vendors.length; index += 1) {
+      const name = vendors[index].name;
+      if (!name) continue;
+      if (names[name]) {
+        toast("같은 업체명이 두 번 있습니다.");
+        return;
+      }
+      names[name] = true;
+    }
+    const deleteIds = (state.poVendorDeleted || []).filter((id) => Number(id) > 0);
+    if (!Object.keys(state.poVendorDirty).length && !deleteIds.length) {
+      toast("변경된 내용이 없습니다.");
+      return;
+    }
+    const renamed = {};
+    (state.poVendors || []).forEach((row) => {
+      const next = String(row.name || "").trim();
+      if (!row.isNew && row.savedName && row.savedName !== next) renamed[row.savedName] = next;
+    });
+    fetch(apiBase() + "/po-sheet/vendors", {
+      method: "PUT",
+      headers: authHeaders(true),
+      body: JSON.stringify({ vendors: vendors, delete_ids: deleteIds })
+    })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "발주업체를 저장하지 못했습니다.");
+        return body;
+      })
+      .then((body) => {
+        if (renamed[state.poItemVendor]) state.poItemVendor = renamed[state.poItemVendor];
+        applyPoVendors(body);
+        toast("발주업체를 저장했습니다.");
+        return loadPoLines(true);
+      })
+      .then(() => {
+        if (isPoCatalogView()) {
+          paintList();
+          renderCriteria();
+          renderCommand();
+          renderStatus();
+        }
+      })
+      .catch((err) => toast((err && err.message) || "발주업체를 저장하지 못했습니다."));
+  }
+
+  function paintPoItemBody(wrap) {
+    if (!state.poLines) {
+      wrap.append(el("div", { class: "material-empty" }, "발주품목을 불러오는 중입니다."));
+      return;
+    }
+    if (state.poError) {
+      wrap.append(el("div", { class: "material-empty" }, state.poError));
+      return;
+    }
+    const vendor = String(state.poItemVendor || "").trim();
+    if (!vendor) {
+      wrap.append(el("div", { class: "material-empty" }, "업체를 선택한 뒤 취급품목을 추가하세요."));
+      return;
+    }
+    if (state.poItemAdding) {
+      const choices = poHandledItems(vendor);
+      const bar = el("div", { class: "po-item-add" });
+      if (!choices.length) {
+        bar.append(el("span", {}, "추가할 취급품목이 없습니다."));
+      } else {
+        const pick = el("select", { "data-po-item-pick": "1" });
+        pick.append(el("option", { value: "" }, "취급품목 선택"));
+        choices.forEach((item) => pick.append(el("option", { value: item.code }, item.code + " " + (item.name || ""))));
+        const add = el("button", { type: "button", class: "btn primary" }, "품목 추가");
+        add.addEventListener("click", confirmPoItemAdd);
+        bar.append(el("span", {}, "취급품목"), pick, add);
+      }
+      wrap.append(bar);
+    }
+    const rows = poItemRows();
+    if (!rows.length) wrap.append(el("div", { class: "material-empty" }, "이 업체의 발주품목이 없습니다. 추가로 넣을 수 있습니다."));
+    wrap.append(buildPoItemTable(rows));
+  }
+
+  function buildPoItemTable(rows) {
+    const table = el("table", { class: "grid po-lines" });
+    const head = el("tr");
+    ["품번", "품명"].forEach((label) => head.append(el("th", {}, label)));
+    table.append(el("thead", {}, head));
+    const body = el("tbody");
+    rows.forEach((row) => {
+      const selected = String(state.poSelected || "") === String(row.id);
+      const tr = el("tr", { class: selected ? "is-selected" : null });
+      tr.addEventListener("click", () => {
+        state.poSelected = String(row.id);
+        const host = tr.closest("tbody");
+        if (!host) return;
+        host.querySelectorAll("tr").forEach((node) => node.classList.remove("is-selected"));
+        tr.classList.add("is-selected");
+        renderCommand();
+      });
+      tr.append(el("td", {}, row.code || ""));
+      tr.append(el("td", {}, row.name || ""));
+      body.append(tr);
+    });
+    table.append(body);
+    return table;
   }
 
   function applyPoLines(body) {
@@ -7921,7 +8330,7 @@
 
   function loadPoLines(force) {
     if (!force && Array.isArray(state.poLines) && !state.poError) {
-      if (isPoItemsView()) {
+      if (isPoCatalogView()) {
         paintList();
         renderCommand();
       }
@@ -7939,7 +8348,7 @@
       })
       .then((body) => {
         applyPoLines(body);
-        if (isPoItemsView() || isPoFormView()) {
+        if (isPoCatalogView() || isPoFormView()) {
           paintList();
           renderCommand();
           renderStatus();
@@ -7949,7 +8358,7 @@
       .catch((err) => {
         if (!Array.isArray(state.poLines)) state.poLines = [];
         state.poError = (err && err.message) || "발주품목을 불러오지 못했습니다.";
-        if (isPoItemsView() || isPoFormView()) paintList();
+        if (isPoCatalogView() || isPoFormView()) paintList();
         toast(state.poError);
         return Promise.reject(err);
       });
@@ -8103,7 +8512,8 @@
       return "입고처";
     }
     if (isPoFormView()) return "협력사 구매발주서";
-    if (isPoItemsView()) return "발주서 업체·품목";
+    if (isPoVendorView()) return "발주업체";
+    if (isPoItemsView()) return "발주품목";
     if (isMaterialsView()) return "프로젝트별 소재 입출고";
     if (isPsiView()) return "프로젝트별 PSI";
     if (isSmdQualityView()) return "SMD 양품관리";

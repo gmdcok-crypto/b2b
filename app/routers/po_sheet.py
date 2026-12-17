@@ -9,14 +9,14 @@ from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.tokens import require_buyer
 from app.models.catalog import Item
-from app.models.po_sheet import PoNumber, PoSheetEntry, PoSheetLine
+from app.models.po_sheet import PoNumber, PoSheetEntry, PoSheetLine, PoVendor
 from app.routers.suppliers import db_session
 from app.services.audit import actor_name, add_audit, audit_public
 
@@ -44,6 +44,17 @@ class PoLineBody(BaseModel):
 
 class PoLinesBody(BaseModel):
     lines: list[PoLineBody] = Field(default_factory=list)
+    delete_ids: list[int] = Field(default_factory=list)
+
+
+class PoVendorBody(BaseModel):
+    id: int | None = None
+    name: str = ""
+    sort: int = 0
+
+
+class PoVendorsBody(BaseModel):
+    vendors: list[PoVendorBody] = Field(default_factory=list)
     delete_ids: list[int] = Field(default_factory=list)
 
 
@@ -206,6 +217,86 @@ def save_po_sheet_lines(
     db.refresh(audit)
     rows = db.scalars(select(PoSheetLine).order_by(PoSheetLine.sort_order, PoSheetLine.id)).all()
     return {"lines": [_line_public(row, names) for row in rows], "saved": saved, "deleted": deleted, "audit": audit_public(audit)}
+
+
+def _vendor_public(row: PoVendor) -> dict:
+    return {"id": row.id, "name": row.name or ""}
+
+
+def save_po_vendors(db: Session, payloads: list[PoVendorBody], delete_ids: list[int]) -> list[PoVendor]:
+    """업체를 저장한다. 이름을 바꾸면 발주품목의 업체명도 같이 바꾸고, 지우면 그 품목도 지운다."""
+    for vendor_id in delete_ids:
+        row = db.get(PoVendor, int(vendor_id))
+        if row is None:
+            continue
+        db.execute(delete(PoSheetLine).where(PoSheetLine.vendor == row.name))
+        db.delete(row)
+    db.flush()
+    for index, item in enumerate(payloads):
+        name = _clip(item.name, 100)
+        if item.id:
+            row = db.get(PoVendor, int(item.id))
+            if row is None:
+                raise AppError("not_found", "수정할 발주업체를 찾을 수 없습니다.", 404)
+            if not name:
+                raise AppError("invalid_vendor", "업체명을 입력하세요.")
+            taken = db.scalar(select(PoVendor.id).where(PoVendor.name == name, PoVendor.id != row.id))
+            if taken is not None:
+                raise AppError("duplicate_vendor", "이미 있는 발주업체입니다.")
+            if row.name != name:
+                old = row.name
+                row.name = name
+                db.execute(
+                    update(PoSheetLine)
+                    .where(PoSheetLine.vendor == old)
+                    .values(vendor=name, updated_at=datetime.utcnow())
+                )
+                db.execute(update(PoNumber).where(PoNumber.vendor == old).values(vendor=name))
+            row.sort_order = int(item.sort or index + 1)
+            row.updated_at = datetime.utcnow()
+        else:
+            if not name:
+                continue
+            taken = db.scalar(select(PoVendor.id).where(PoVendor.name == name))
+            if taken is not None:
+                raise AppError("duplicate_vendor", "이미 있는 발주업체입니다.")
+            db.add(PoVendor(name=name, sort_order=int(item.sort or index + 1)))
+    db.flush()
+    return list(db.scalars(select(PoVendor).order_by(PoVendor.sort_order, PoVendor.id)).all())
+
+
+@router.get("/po-sheet/vendors")
+def get_po_vendors(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    require_buyer(authorization)
+    rows = db.scalars(select(PoVendor).order_by(PoVendor.sort_order, PoVendor.id)).all()
+    return {"vendors": [_vendor_public(row) for row in rows]}
+
+
+@router.put("/po-sheet/vendors")
+def put_po_vendors(
+    body: PoVendorsBody,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    if len(body.vendors) > 500 or len(body.delete_ids) > 500:
+        raise AppError("too_many", "한 번에 500개 업체까지만 저장할 수 있습니다.")
+    rows = save_po_vendors(db, body.vendors, body.delete_ids)
+    audit = add_audit(
+        db,
+        user=user,
+        action="수정",
+        target="발주업체",
+        after=f"{len(rows)}곳",
+        note="발주업체",
+    )
+    db.commit()
+    db.refresh(audit)
+    return {"vendors": [_vendor_public(row) for row in rows], "audit": audit_public(audit)}
 
 
 @router.get("/po-sheet")

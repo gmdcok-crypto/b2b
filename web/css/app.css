@@ -1366,3 +1366,13 @@ html.boot .app { visibility: hidden; }
   color: #fff;
   font-weight: 700;
 }
+.po-item-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.po-item-add select {
+  min-width: 280px;
+  height: 28px;
+}
