@@ -17,8 +17,10 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column("po_vendors", sa.Column("code", sa.String(20), nullable=False, server_default=""))
     bind = op.get_bind()
+    columns = {column["name"] for column in sa.inspect(bind).get_columns("po_vendors")}
+    if "code" not in columns:
+        op.add_column("po_vendors", sa.Column("code", sa.String(20), nullable=False, server_default=""))
     if bind.dialect.name == "mysql":
         op.execute(
             """
