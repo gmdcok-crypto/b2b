@@ -84,6 +84,18 @@ def test_create_supplier_stores_selected_group(supplier_client: TestClient) -> N
     assert matched.json()["code"] == "T-0001"
 
 
+def test_supplier_contact_title_and_phone_are_saved(supplier_client: TestClient) -> None:
+    created = supplier_client.post(
+        "/suppliers",
+        json={"code": "V-0100", "name": "연락처협력사", "contact": "김성주", "title": "과장", "contactPhone": "010-8474-9004"},
+    )
+    assert created.status_code == 201
+    body = created.json()
+    assert body["contact"] == "김성주"
+    assert body["title"] == "과장"
+    assert body["contactPhone"] == "010-8474-9004"
+
+
 def test_duplicate_supplier_code_is_rejected(supplier_client: TestClient) -> None:
     body = {"code": "V-NEW", "name": "새협력사"}
     assert supplier_client.post("/suppliers", json=body).status_code == 201

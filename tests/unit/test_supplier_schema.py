@@ -11,7 +11,7 @@ def test_supplier_tables_cover_invite_then_password() -> None:
     account = Base.metadata.tables["supplier_accounts"]
     invite = Base.metadata.tables["supplier_invites"]
 
-    assert {"code", "name", "biz_no", "contact", "phone", "email", "group_name", "use_status"} <= set(supplier.columns.keys())
+    assert {"code", "name", "biz_no", "contact", "title", "phone", "contact_phone", "email", "group_name", "use_status"} <= set(supplier.columns.keys())
     assert supplier.columns["code"].unique
     assert supplier.columns["name"].unique
     assert supplier.columns["biz_no"].nullable

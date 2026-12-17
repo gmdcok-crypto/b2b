@@ -24,7 +24,9 @@ class SupplierBody(BaseModel):
     name: str = ""
     bizNo: str = ""
     contact: str = ""
+    title: str | None = None
     phone: str = ""
+    contactPhone: str | None = None
     email: str = ""
     group: str | None = None
     use: str = "사용"
@@ -52,7 +54,9 @@ def to_public(row: Supplier, account: SupplierAccount | None = None) -> dict[str
         "name": row.name,
         "bizNo": row.biz_no or "",
         "contact": row.contact or "",
+        "title": row.title or "",
         "phone": row.phone or "",
+        "contactPhone": row.contact_phone or "",
         "email": row.email or "",
         "group": row.group_name or "",
         "use": row.use_status,
@@ -121,7 +125,11 @@ def apply_fields(db: Session, row: Supplier, body: SupplierBody, *, code: str | 
     row.name = clean_name(body.name)
     row.biz_no = clean_biz_no(body.bizNo)
     row.contact = body.contact.strip()[:50]
+    if body.title is not None:
+        row.title = body.title.strip()[:20]
     row.phone = body.phone.strip()[:30]
+    if body.contactPhone is not None:
+        row.contact_phone = body.contactPhone.strip()[:30]
     row.email = clean_email(body.email)
     if body.group is not None:
         row.group_name = clean_group(db, body.group)

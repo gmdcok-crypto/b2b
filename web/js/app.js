@@ -2012,7 +2012,8 @@
         { key: "name", label: "협력사명", width: "210px" },
         { key: "bizNo", label: "사업자번호", width: "118px" },
         { key: "contact", label: "담당자", width: "84px" },
-        { key: "phone", label: "전화", width: "118px" },
+        { key: "title", label: "직위", width: "64px" },
+        { key: "contactPhone", label: "담당자전화", width: "118px" },
         { key: "use", label: "사용", width: "60px", render: (row) => stateNode(row.use) },
         { key: "auth", label: "인증유무", width: "70px", render: (row) => stateNode(row.auth || "미인증") },
         { key: "groups", label: "분류", width: "120px", render: (row) => vendorClassText(row) }
@@ -2222,7 +2223,11 @@
           selected: shown,
           after: (row) => assignVendorCode(row)
         }],
-        [{ label: "담당자", key: "contact", edit: true, span: true }],
+        [
+          { label: "담당자", key: "contact", edit: true },
+          { label: "직위", key: "title", edit: true },
+          { label: "담당자전화번호", key: "contactPhone", edit: true, span: true }
+        ],
         [{ label: "이메일", key: "email", edit: true, span: true }]
       ];
     }
@@ -2584,7 +2589,9 @@
       name: "",
       bizNo: "",
       contact: "",
+      title: "",
       phone: "",
+      contactPhone: "",
       email: "",
       group: "",
       use: "사용",
@@ -2911,14 +2918,18 @@
     }
     const previous = vendor.savedName || "";
     vendor.contact = String(vendor.contact || "").trim();
+    vendor.title = String(vendor.title || "").trim();
     vendor.phone = String(vendor.phone || "").trim();
+    vendor.contactPhone = String(vendor.contactPhone || "").trim();
     vendor.email = email;
     const payload = {
       code: code,
       name: name,
       bizNo: bizNo,
-      contact: String(vendor.contact || "").trim(),
-      phone: String(vendor.phone || "").trim(),
+      contact: vendor.contact,
+      title: vendor.title,
+      phone: vendor.phone,
+      contactPhone: vendor.contactPhone,
       email: email,
       group: group,
       use: vendor.use || "사용"
@@ -3976,7 +3987,7 @@
           const matches = chosen ? chosen === filters.group : vendorGroups(vendor).includes(filters.group);
           if (!matches) return false;
         }
-        if (filters.q && !(vendor.code + vendor.name + vendor.contact).toLowerCase().includes(filters.q.toLowerCase())) return false;
+        if (filters.q && !(vendor.code + vendor.name + vendor.contact + (vendor.title || "") + (vendor.contactPhone || "")).toLowerCase().includes(filters.q.toLowerCase())) return false;
         return true;
       });
     }
@@ -4152,10 +4163,11 @@
       cells[1].textContent = record.name;
       cells[2].textContent = record.bizNo;
       cells[3].textContent = record.contact;
-      cells[4].textContent = record.phone;
-      cells[5].replaceChildren(stateNode(record.use));
-      cells[6].replaceChildren(stateNode(record.auth || "미인증"));
-      cells[7].textContent = vendorClassText(record);
+      cells[4].textContent = record.title || "";
+      cells[5].textContent = record.contactPhone || "";
+      cells[6].replaceChildren(stateNode(record.use));
+      cells[7].replaceChildren(stateNode(record.auth || "미인증"));
+      cells[8].textContent = vendorClassText(record);
     } else if (state.module === "accounts") {
       cells[0].textContent = record.username;
       cells[1].textContent = record.name;
@@ -4578,7 +4590,7 @@
     parties.append(
       el("tr", {}, [
         el("td", { class: "lab" }, "담당/전화"),
-        el("td", {}, [vendor.contact || "", vendor.phone || ""].filter(Boolean).join(" / ") || ""),
+        el("td", {}, [vendor.contact || "", vendor.title || "", vendor.contactPhone || vendor.phone || ""].filter(Boolean).join(" / ") || ""),
         el("td", { class: "lab" }, "통화/부가세"),
         el("td", {}, (order.currency || "KRW") + " / " + (order.vat || "별도"))
       ])
