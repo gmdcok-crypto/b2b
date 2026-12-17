@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,6 +17,7 @@ from app.core.errors import AppError
 from app.core.tokens import require_buyer
 from app.models.catalog import Item
 from app.models.po_sheet import PoNumber, PoSheetEntry, PoSheetLine, PoVendor
+from app.models.supplier import Supplier
 from app.routers.suppliers import db_session
 from app.services.audit import actor_name, add_audit, audit_public
 
@@ -49,6 +50,7 @@ class PoLinesBody(BaseModel):
 
 class PoVendorBody(BaseModel):
     id: int | None = None
+    code: str = ""
     name: str = ""
     sort: int = 0
 
@@ -219,12 +221,34 @@ def save_po_sheet_lines(
     return {"lines": [_line_public(row, names) for row in rows], "saved": saved, "deleted": deleted, "audit": audit_public(audit)}
 
 
-def _vendor_public(row: PoVendor) -> dict:
-    return {"id": row.id, "name": row.name or ""}
+def _supplier_by_code(db: Session, code: str) -> Supplier:
+    key = _clip(code, 20).upper()
+    if not key:
+        raise AppError("invalid_vendor", "협력사를 선택하세요.")
+    row = db.scalar(select(Supplier).where(Supplier.code == key))
+    if row is None or row.use_status != "사용":
+        raise AppError("unknown_vendor", "사용 중인 협력사에서 선택하세요.")
+    return row
+
+
+def _vendor_codes_by_name(db: Session) -> dict[str, str]:
+    codes: dict[str, str] = {}
+    for code, name in db.execute(select(Supplier.code, Supplier.name)).all():
+        text = (name or "").strip()
+        if text and code:
+            codes[text] = code
+    return codes
+
+
+def _vendor_public(row: PoVendor, codes_by_name: dict[str, str] | None = None) -> dict:
+    code = (row.code or "").strip()
+    if not code and codes_by_name:
+        code = codes_by_name.get((row.name or "").strip(), "")
+    return {"id": row.id, "code": code, "name": row.name or ""}
 
 
 def save_po_vendors(db: Session, payloads: list[PoVendorBody], delete_ids: list[int]) -> list[PoVendor]:
-    """업체를 저장한다. 이름을 바꾸면 발주품목의 업체명도 같이 바꾸고, 지우면 그 품목도 지운다."""
+    """협력사에서 고른 업체를 저장한다. 업체를 지우면 그 발주품목도 지운다."""
     for vendor_id in delete_ids:
         row = db.get(PoVendor, int(vendor_id))
         if row is None:
@@ -233,34 +257,32 @@ def save_po_vendors(db: Session, payloads: list[PoVendorBody], delete_ids: list[
         db.delete(row)
     db.flush()
     for index, item in enumerate(payloads):
-        name = _clip(item.name, 100)
+        code = _clip(item.code, 20).upper()
         if item.id:
             row = db.get(PoVendor, int(item.id))
             if row is None:
                 raise AppError("not_found", "수정할 발주업체를 찾을 수 없습니다.", 404)
-            if not name:
-                raise AppError("invalid_vendor", "업체명을 입력하세요.")
-            taken = db.scalar(select(PoVendor.id).where(PoVendor.name == name, PoVendor.id != row.id))
-            if taken is not None:
-                raise AppError("duplicate_vendor", "이미 있는 발주업체입니다.")
-            if row.name != name:
-                old = row.name
-                row.name = name
-                db.execute(
-                    update(PoSheetLine)
-                    .where(PoSheetLine.vendor == old)
-                    .values(vendor=name, updated_at=datetime.utcnow())
-                )
-                db.execute(update(PoNumber).where(PoNumber.vendor == old).values(vendor=name))
+            if code and code != (row.code or ""):
+                supplier = _supplier_by_code(db, code)
+                if row.name and supplier.name != row.name:
+                    raise AppError("invalid_vendor", "등록된 발주업체의 코드는 바꿀 수 없습니다.")
+                row.code = supplier.code
+                if not row.name:
+                    row.name = supplier.name
             row.sort_order = int(item.sort or index + 1)
             row.updated_at = datetime.utcnow()
         else:
-            if not name:
+            if not code:
+                if _clip(item.name, 100):
+                    raise AppError("invalid_vendor", "협력사를 선택하세요.")
                 continue
-            taken = db.scalar(select(PoVendor.id).where(PoVendor.name == name))
+            supplier = _supplier_by_code(db, code)
+            taken = db.scalar(
+                select(PoVendor.id).where(or_(PoVendor.code == supplier.code, PoVendor.name == supplier.name))
+            )
             if taken is not None:
                 raise AppError("duplicate_vendor", "이미 있는 발주업체입니다.")
-            db.add(PoVendor(name=name, sort_order=int(item.sort or index + 1)))
+            db.add(PoVendor(code=supplier.code, name=supplier.name, sort_order=int(item.sort or index + 1)))
     db.flush()
     return list(db.scalars(select(PoVendor).order_by(PoVendor.sort_order, PoVendor.id)).all())
 
@@ -272,7 +294,8 @@ def get_po_vendors(
 ) -> dict:
     require_buyer(authorization)
     rows = db.scalars(select(PoVendor).order_by(PoVendor.sort_order, PoVendor.id)).all()
-    return {"vendors": [_vendor_public(row) for row in rows]}
+    codes = _vendor_codes_by_name(db)
+    return {"vendors": [_vendor_public(row, codes) for row in rows]}
 
 
 @router.put("/po-sheet/vendors")
@@ -286,6 +309,7 @@ def put_po_vendors(
     if len(body.vendors) > 500 or len(body.delete_ids) > 500:
         raise AppError("too_many", "한 번에 500개 업체까지만 저장할 수 있습니다.")
     rows = save_po_vendors(db, body.vendors, body.delete_ids)
+    codes = _vendor_codes_by_name(db)
     audit = add_audit(
         db,
         user=user,
@@ -296,7 +320,7 @@ def put_po_vendors(
     )
     db.commit()
     db.refresh(audit)
-    return {"vendors": [_vendor_public(row) for row in rows], "audit": audit_public(audit)}
+    return {"vendors": [_vendor_public(row, codes) for row in rows], "audit": audit_public(audit)}
 
 
 @router.get("/po-sheet")

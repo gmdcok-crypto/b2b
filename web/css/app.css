@@ -1376,3 +1376,19 @@ html.boot .app { visibility: hidden; }
   min-width: 280px;
   height: 28px;
 }
+.po-vendor-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.po-vendor-add .lookup { width: 320px; height: 28px; }
+.po-vendor-add .lookup > input {
+  height: 28px;
+  border: 1px solid var(--line-strong);
+  padding: 0 8px;
+  background: #fff;
+}
+.grid.po-vendors { width: auto; min-width: 420px; }
+.grid.po-vendors th:first-child,
+.grid.po-vendors td:first-child { width: 140px; }

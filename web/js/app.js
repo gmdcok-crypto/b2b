@@ -42,6 +42,7 @@
     poVendorDirty: {},
     poVendorDeleted: [],
     poVendorSelected: "",
+    poVendorAdding: false,
     poItemVendor: "",
     poItemAdding: false,
     poCatalogTab: "vendors",
@@ -1219,7 +1220,7 @@
           field("검색", searchInput("q", "품번, 품명"))
         );
       } else if (isPoVendorView()) {
-        box.append(field("검색", searchInput("q", "업체명")));
+        box.append(field("검색", searchInput("q", "업체코드, 업체명")));
       } else if (isPoItemsView()) {
         const vendorSelect = el("select");
         vendorSelect.append(el("option", { value: "" }, "업체 선택"));
@@ -7981,6 +7982,7 @@
     const next = tab === "items" ? "items" : "vendors";
     if (!isPoCatalogView() || state.poCatalogTab === next) return;
     state.poCatalogTab = next;
+    state.poVendorAdding = false;
     if (next === "vendors") state.poItemAdding = false;
     $("crumb").textContent = next === "items" ? "발주품목" : "발주업체";
     renderCriteria();
@@ -8015,7 +8017,7 @@
 
   function poVendorRows() {
     const q = String((state.filters && state.filters.q) || "").trim().toLowerCase();
-    return (state.poVendors || []).filter((row) => !q || String(row.name || "").toLowerCase().includes(q));
+    return (state.poVendors || []).filter((row) => !q || (String(row.code || "") + " " + String(row.name || "")).toLowerCase().includes(q));
   }
 
   function poItemRows() {
@@ -8080,20 +8082,146 @@
       wrap.append(el("div", { class: "material-empty" }, state.poVendorError));
       return;
     }
+    if (state.poVendorAdding) wrap.append(poVendorAddBar());
     const rows = poVendorRows();
-    if (!rows.length) wrap.append(el("div", { class: "material-empty" }, "표시할 업체가 없습니다. 추가로 넣을 수 있습니다."));
+    if (!rows.length) wrap.append(el("div", { class: "material-empty" }, "표시할 업체가 없습니다. 추가로 협력사를 넣을 수 있습니다."));
     wrap.append(buildPoVendorTable(rows));
+  }
+
+  function poSupplierChoices(text) {
+    const needle = String(text || "").trim().toLowerCase();
+    const used = {};
+    (state.poVendors || []).forEach((row) => {
+      const code = String(row.code || "").trim().toUpperCase();
+      const name = String(row.name || "").trim();
+      if (code) used["c:" + code] = true;
+      if (name) used["n:" + name] = true;
+    });
+    return (data.vendors || [])
+      .filter((vendor) => vendor && !vendor.draft && vendor.use === "사용" && vendor.code && vendor.name)
+      .filter((vendor) => !used["c:" + String(vendor.code).trim().toUpperCase()] && !used["n:" + String(vendor.name).trim()])
+      .filter((vendor) => {
+        if (!needle) return true;
+        const blob = (vendor.code + " " + vendor.name + " " + (vendor.contact || "") + " " + vendorGroups(vendor).join(" ")).toLowerCase();
+        return blob.includes(needle);
+      })
+      .sort((a, b) => String(a.name).localeCompare(String(b.name), "ko"))
+      .slice(0, 30);
+  }
+
+  function poVendorAddBar() {
+    const bar = el("div", { class: "po-vendor-add" });
+    const root = el("div", { class: "lookup" });
+    const input = el("input", {
+      type: "search",
+      "data-po-vendor-pick": "1",
+      placeholder: "협력사명·코드 검색",
+      autocomplete: "off"
+    });
+    const list = el("div", { class: "lookup-list", hidden: true });
+    let active = -1;
+    let matches = [];
+
+    function closeList() {
+      list.hidden = true;
+      list.replaceChildren();
+      active = -1;
+      matches = [];
+    }
+
+    function paintChoices() {
+      list.replaceChildren();
+      if (!matches.length) {
+        list.append(el("div", { class: "lookup-empty" }, "일치하는 협력사가 없습니다."));
+        list.hidden = false;
+        return;
+      }
+      matches.forEach((vendor, index) => {
+        const option = el("button", {
+          type: "button",
+          class: "lookup-option" + (index === active ? " is-active" : ""),
+          "data-index": String(index)
+        }, vendor.code + "  " + vendor.name);
+        option.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+          pickPoVendor(vendor);
+        });
+        list.append(option);
+      });
+      list.hidden = false;
+    }
+
+    function openList(text) {
+      matches = poSupplierChoices(text);
+      active = matches.length ? 0 : -1;
+      paintChoices();
+    }
+
+    function moveActive(step) {
+      if (!matches.length) return;
+      active = (active + step + matches.length) % matches.length;
+      paintChoices();
+      const option = list.querySelector('.lookup-option[data-index="' + active + '"]');
+      if (option) option.scrollIntoView({ block: "nearest" });
+    }
+
+    input.addEventListener("focus", () => openList(input.value));
+    input.addEventListener("input", () => openList(input.value));
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (list.hidden) openList(input.value);
+        else moveActive(1);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (!list.hidden) moveActive(-1);
+      } else if (event.key === "Enter" && !list.hidden && active >= 0 && matches[active]) {
+        event.preventDefault();
+        pickPoVendor(matches[active]);
+      } else if (event.key === "Escape") {
+        closeList();
+      }
+    });
+    input.addEventListener("blur", () => setTimeout(closeList, 120));
+    const cancel = el("button", { type: "button", class: "btn" }, "취소");
+    cancel.addEventListener("click", () => {
+      state.poVendorAdding = false;
+      paintList();
+    });
+    root.append(input, list);
+    bar.append(el("span", {}, "협력사"), root, cancel);
+    return bar;
+  }
+
+  function pickPoVendor(vendor) {
+    const code = String(vendor.code || "").trim().toUpperCase();
+    const name = String(vendor.name || "").trim();
+    if (!code || !name) return;
+    const exists = (state.poVendors || []).some((row) => String(row.code || "").trim().toUpperCase() === code || String(row.name || "").trim() === name);
+    if (exists) {
+      toast("이미 있는 발주업체입니다.");
+      return;
+    }
+    if (!state.poVendors) state.poVendors = [];
+    const row = { id: "new-" + Date.now(), code: code, name: name, savedName: name, isNew: true };
+    state.poVendors.push(row);
+    state.poVendorDirty[String(row.id)] = true;
+    state.poVendorSelected = String(row.id);
+    state.poVendorAdding = false;
+    paintList();
+    renderCommand();
+    renderStatus();
   }
 
   function buildPoVendorTable(rows) {
     const table = el("table", { class: "grid po-vendors" });
     const head = el("tr");
-    head.append(el("th", {}, "업체명"));
+    ["업체코드", "업체명"].forEach((label) => head.append(el("th", {}, label)));
     table.append(el("thead", {}, head));
     const body = el("tbody");
     rows.forEach((row) => {
       const selected = String(state.poVendorSelected || "") === String(row.id);
-      const tr = el("tr", { class: selected ? "is-selected" : null });
+      const tr = el("tr", { class: (selected ? "is-selected" : "") + (row.isNew ? " is-dirty" : "") });
       tr.addEventListener("click", () => {
         state.poVendorSelected = String(row.id);
         const host = tr.closest("tbody");
@@ -8102,27 +8230,8 @@
         tr.classList.add("is-selected");
         renderCommand();
       });
-      const input = el("input", { type: "text", "data-key": "name", value: row.name || "" });
-      if (state.poVendorDirty[String(row.id)]) input.classList.add("is-dirty");
-      const selectRow = () => {
-        state.poVendorSelected = String(row.id);
-        const host = tr.closest("tbody");
-        if (host) host.querySelectorAll("tr").forEach((node) => node.classList.remove("is-selected"));
-        tr.classList.add("is-selected");
-        renderCommand();
-      };
-      input.addEventListener("focus", selectRow);
-      input.addEventListener("click", (event) => {
-        event.stopPropagation();
-        selectRow();
-      });
-      input.addEventListener("input", () => {
-        row.name = input.value;
-        state.poVendorDirty[String(row.id)] = true;
-        input.classList.add("is-dirty");
-        renderCommand();
-      });
-      tr.append(el("td", {}, input));
+      tr.append(el("td", {}, row.code || ""));
+      tr.append(el("td", {}, row.name || ""));
       body.append(tr);
     });
     table.append(body);
@@ -8130,14 +8239,15 @@
   }
 
   function addPoVendor() {
-    if (!state.poVendors) state.poVendors = [];
-    const row = { id: "new-" + Date.now(), name: "", savedName: "", isNew: true };
-    state.poVendors.push(row);
-    state.poVendorDirty[String(row.id)] = true;
-    state.poVendorSelected = String(row.id);
+    if (!poSupplierChoices("").length) {
+      toast(state.poVendorAdding ? "더 추가할 협력사가 없습니다." : "추가할 협력사가 없습니다.");
+      state.poVendorAdding = false;
+      paintList();
+      return;
+    }
+    state.poVendorAdding = true;
     paintList();
-    renderCommand();
-    const input = document.querySelector("table.po-vendors tr.is-selected input");
+    const input = document.querySelector("[data-po-vendor-pick]");
     if (input) input.focus();
   }
 
@@ -8161,12 +8271,14 @@
   function applyPoVendors(body) {
     state.poVendors = (body.vendors || []).map((row) => ({
       id: row.id,
+      code: row.code || "",
       name: row.name || "",
       savedName: row.name || ""
     }));
     state.poVendorDirty = {};
     state.poVendorDeleted = [];
     state.poVendorSelected = "";
+    state.poVendorAdding = false;
     state.poVendorError = "";
   }
 
@@ -8210,33 +8322,31 @@
   function savePoVendors() {
     const vendors = (state.poVendors || []).map((row, index) => ({
       id: row.isNew ? null : row.id,
+      code: String(row.code || "").trim(),
       name: String(row.name || "").trim(),
       sort: index + 1
     }));
-    if (vendors.some((row) => row.id && !row.name)) {
-      toast("업체명을 입력하세요.");
+    if (vendors.some((row) => !row.code || !row.name)) {
+      toast("협력사를 선택하세요.");
       return;
     }
     const names = {};
+    const codes = {};
     for (let index = 0; index < vendors.length; index += 1) {
       const name = vendors[index].name;
-      if (!name) continue;
-      if (names[name]) {
-        toast("같은 업체명이 두 번 있습니다.");
+      const code = vendors[index].code.toUpperCase();
+      if (names[name] || codes[code]) {
+        toast("같은 업체가 두 번 있습니다.");
         return;
       }
       names[name] = true;
+      codes[code] = true;
     }
     const deleteIds = (state.poVendorDeleted || []).filter((id) => Number(id) > 0);
     if (!Object.keys(state.poVendorDirty).length && !deleteIds.length) {
       toast("변경된 내용이 없습니다.");
       return;
     }
-    const renamed = {};
-    (state.poVendors || []).forEach((row) => {
-      const next = String(row.name || "").trim();
-      if (!row.isNew && row.savedName && row.savedName !== next) renamed[row.savedName] = next;
-    });
     fetch(apiBase() + "/po-sheet/vendors", {
       method: "PUT",
       headers: authHeaders(true),
@@ -8248,7 +8358,6 @@
         return body;
       })
       .then((body) => {
-        if (renamed[state.poItemVendor]) state.poItemVendor = renamed[state.poItemVendor];
         applyPoVendors(body);
         toast("발주업체를 저장했습니다.");
         return loadPoLines(true);
