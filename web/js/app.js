@@ -4666,8 +4666,15 @@
     ]);
     sheet.append(el("div", { class: "stmt-top" }, [meta, barcodeBox]));
 
+    function partyColgroup() {
+      const cg = el("colgroup");
+      ["26%", "28%", "16%", "30%"].forEach((w) => cg.append(el("col", { style: "width:" + w })));
+      return cg;
+    }
+
     const buyerTable = el("table", { class: "stmt-party" });
     buyerTable.append(
+      partyColgroup(),
       el("tr", {}, [el("th", { colspan: "4", class: "stmt-party-head" }, "공급받는 자 (수요처)")]),
       el("tr", {}, [el("th", { class: "lab" }, "회사명"), el("td", { colspan: "3" }, buyerCompanyName())]),
       el("tr", {}, [el("th", { class: "lab" }, "사업자등록번호"), el("td", { colspan: "3" }, "")]),
@@ -4683,6 +4690,7 @@
     const vendorContact = [vendor.contact || "", vendor.title || ""].filter(Boolean).join(" ");
     const supplierTable = el("table", { class: "stmt-party" });
     supplierTable.append(
+      partyColgroup(),
       el("tr", {}, [el("th", { colspan: "4", class: "stmt-party-head" }, "공급자 (납품처)")]),
       el("tr", {}, [el("th", { class: "lab" }, "회사명"), el("td", { colspan: "3" }, order.vendor || vendor.name || "")]),
       el("tr", {}, [el("th", { class: "lab" }, "사업자등록번호"), el("td", { colspan: "3" }, vendor.bizNo || "")]),

@@ -942,8 +942,8 @@ html.boot .app { visibility: hidden; }
   .stmt-parties { display: flex; gap: 3mm; margin-bottom: 2mm; }
   .stmt-party { flex: 1 1 50%; }
   .stmt-party-head { background: #d9d9d9; text-align: center; font-weight: 700; font-size: 8px; padding: 2px 4px; }
-  .stmt-party th.lab { width: 24%; background: #efefef; text-align: center; font-weight: 600; white-space: nowrap; }
-  .stmt-party th.lab-sm { width: 16%; background: #efefef; text-align: center; font-weight: 600; white-space: nowrap; }
+  .stmt-party th.lab { background: #efefef; text-align: center; font-weight: 600; white-space: nowrap; overflow: visible; }
+  .stmt-party th.lab-sm { background: #efefef; text-align: center; font-weight: 600; white-space: nowrap; overflow: visible; }
   .stmt-party td { height: 4mm; }
   .stmt-items { margin-bottom: 2mm !important; }
   .stmt-items th { background: #d9d9d9; text-align: center; font-weight: 700; padding: 2px 2px; height: 4.2mm; }
