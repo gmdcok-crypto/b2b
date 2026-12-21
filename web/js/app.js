@@ -2,6 +2,7 @@
   const supplier = isSupplierPortal();
   const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [], products: [], companies: [], boms: {}, locations: [], projects: [], salesOrders: [] };
   const TITLES = { orders: "발주(양산품)", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업", smd: "SMD", closing: "마감" };
+  const SUPPLIER_VIEWS = { inbox: "발주서 수신", print: "발주서 출력", statement: "거래명세표 출력" };
   const ITEM_GROUPS = ["일반구매", "치공구", "양산품"];
   const ITEM_UNITS = ["EA", "M", "KG", "BOX"];
   let itemSeq = 1;
@@ -31,6 +32,7 @@
     productView: "info",
     salesView: "locations",
     ordersView: "list",
+    supplierView: "inbox",
     poMonth: "",
     poFrom: "",
     poTo: "",
@@ -124,6 +126,10 @@
         openModule("orders", { ordersView: button.dataset.ordersView });
         return;
       }
+      if (button.dataset.supplierView) {
+        openModule("orders", { supplierView: button.dataset.supplierView });
+        return;
+      }
       if (button.dataset.smdView) {
         openModule("smd", { smdView: button.dataset.smdView });
         return;
@@ -179,6 +185,14 @@
     return "locations";
   }
 
+  function normalizeSupplierView(view) {
+    return SUPPLIER_VIEWS[view] ? view : "inbox";
+  }
+
+  function supplierViewLabel() {
+    return SUPPLIER_VIEWS[normalizeSupplierView(state.supplierView)];
+  }
+
   function normalizeOrdersView(view) {
     if (view === "materials") return "materials";
     if (view === "psi") return "psi";
@@ -232,7 +246,9 @@
   function syncNavTree() {
     document.querySelectorAll(".nav-item").forEach((button) => {
       let active = false;
-      if (button.dataset.salesView) {
+      if (button.dataset.supplierView) {
+        active = supplier && state.module === "orders" && state.supplierView === button.dataset.supplierView;
+      } else if (button.dataset.salesView) {
         active = state.module === "sales" && state.salesView === button.dataset.salesView;
       } else if (button.dataset.productView) {
         active = state.module === "products" && state.productView === button.dataset.productView;
@@ -258,6 +274,7 @@
 
   function openModule(name, options) {
     options = options || {};
+    if (supplier && name !== "orders") name = "orders";
     if (!supplier && !canOpenModule(name)) {
       toast("권한이 없는 메뉴입니다.");
       name = defaultModuleForGroup();
@@ -294,6 +311,7 @@
       state.ordersView = normalizeOrdersView(options.ordersView);
       if (state.ordersView === "poitems") state.poCatalogTab = "vendors";
     }
+    if (supplier && options.supplierView) state.supplierView = normalizeSupplierView(options.supplierView);
     if (name !== "smd") state.smdView = "quality";
     else if (options.smdView) state.smdView = normalizeSmdView(options.smdView);
     state.sortKey = name === "orders" && state.ordersView === "list" ? "date" : name === "audit" ? "at" : name === "accounts" ? "username" : name === "sales" && state.salesView === "orders" ? "doc_no" : "code";
@@ -304,7 +322,7 @@
       state.filters = {};
     }
     syncNavTree();
-    $("crumb").textContent = isMaterialsView() ? "소재관리" : isPsiView() ? "PSI 관리" : isPoFormView() ? "발주서" : isPoVendorView() ? "발주업체" : isPoItemsView() ? "발주품목" : isSmdQualityView() ? "양품관리" : TITLES[name];
+    $("crumb").textContent = supplier && name === "orders" ? supplierViewLabel() : isMaterialsView() ? "소재관리" : isPsiView() ? "PSI 관리" : isPoFormView() ? "발주서" : isPoVendorView() ? "발주업체" : isPoItemsView() ? "발주품목" : isSmdQualityView() ? "양품관리" : TITLES[name];
     renderCriteria();
     state.selectedId = firstId(filtered());
     if (name === "products" && state.productView === "bom") {
@@ -791,16 +809,14 @@
     const record = selectedRecord();
     if (state.module === "orders") {
       const order = selectedOrder();
-      return [
-        { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) },
-        "|",
-        { label: "발주서", enable: () => !!order, run: printCurrent },
-        {
-          label: "거래명세표",
-          enable: () => order && order.status === "확정",
-          run: printStatementCurrent
-        }
-      ];
+      const search = { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) };
+      if (state.supplierView === "print") {
+        return [search, "|", { label: "발주서 출력", enable: () => !!order, run: printCurrent }];
+      }
+      if (state.supplierView === "statement") {
+        return [search, "|", { label: "거래명세표 출력", enable: () => order && order.status === "확정", run: printStatementCurrent }];
+      }
+      return [search];
     }
     if (state.module === "prices") {
       const price = selectedPrice();
@@ -1144,24 +1160,10 @@
     if (name) name.textContent = supplierCompany().contact;
     const foot = document.querySelector(".nav-foot");
     if (foot) foot.textContent = "협력사";
-    const vendorNav = document.querySelector('[data-module="vendors"] span');
-    if (vendorNav) vendorNav.textContent = "회사정보";
-    const accountsNav = $("nav-accounts");
-    if (accountsNav) accountsNav.hidden = true;
-    const salesNav = $("nav-sales");
-    if (salesNav) salesNav.hidden = true;
-    const productsNav = $("nav-products");
-    if (productsNav) productsNav.hidden = true;
-    const materialNav = $("nav-material");
-    if (materialNav) materialNav.hidden = true;
-    const poNav = document.querySelector('[data-orders-view="poform"]');
-    if (poNav) poNav.hidden = true;
-    const poItemsNav = document.querySelector('[data-orders-view="poitems"]');
-    if (poItemsNav) poItemsNav.hidden = true;
-    const smdNav = $("nav-smd");
-    if (smdNav) smdNav.hidden = true;
-    const closingNav = document.querySelector('.nav > .nav-item[data-module="closing"]');
-    if (closingNav) closingNav.hidden = true;
+    document.querySelectorAll(".nav > .nav-item, .nav > .nav-tree").forEach((node) => {
+      if (node.dataset.supplierView) node.hidden = false;
+      else node.remove();
+    });
     const loginTitle = document.querySelector("#login h1");
     if (loginTitle) loginTitle.textContent = "(주)지에스테크 협력사 포털";
     const userLabel = document.querySelector("#login-user-label span");
@@ -1172,9 +1174,8 @@
         el("p", {}, "1. 구매사에 등록된 협력사코드를 입력하고 로그인합니다."),
         el("p", {}, "2. 처음이거나 초기화 직후면 비밀번호를 8자 이상으로 두 번 입력해 설정합니다."),
         el("p", {}, "3. 이미 설정한 뒤에는 같은 비밀번호로 로그인합니다."),
-        el("p", {}, "4. 단가 변경요청 시 공문 파일을 반드시 첨부합니다."),
-        el("p", {}, "5. 확정 발주는 발주서·거래명세표(구매사 지정 양식)로 인쇄할 수 있습니다."),
-        el("p", {}, "6. 비밀번호를 잊으면 구매사에 초기화를 요청하세요.")
+        el("p", {}, "4. 발주서 수신에서 받은 발주를 확인하고, 발주서·거래명세표(구매사 지정 양식)를 출력합니다."),
+        el("p", {}, "5. 비밀번호를 잊으면 구매사에 초기화를 요청하세요.")
       );
     }
   }
@@ -1304,8 +1305,10 @@
       } else {
         const fields = [
           field("발주일", dateInput("from", "2026-01-01"), el("span", { class: "tilde" }, "~"), dateInput("to", "2026-12-31")),
-          field("상태", select("status", supplier ? ["전체", "확정", "취소"] : ["전체", "작성", "확정", "취소"], "전체"))
-        ];
+          supplier && state.supplierView === "statement"
+            ? null
+            : field("상태", select("status", supplier ? ["전체", "확정", "취소"] : ["전체", "작성", "확정", "취소"], "전체"))
+        ].filter(Boolean);
         if (!supplier) fields.push(field("협력사", textInput("vendor", "vendor", "")));
         fields.push(field("검색", searchInput("q", "문서번호, 품목")));
         box.append.apply(box, fields);
@@ -3943,6 +3946,7 @@
       return data.orders.filter((order) => {
         if (order.draft) return false;
         if (supplier && (!supplierOwns(order.vendor) || order.status === "작성")) return false;
+        if (supplier && state.supplierView === "statement" && order.status !== "확정") return false;
         if (filters.from && order.date < filters.from) return false;
         if (filters.to && order.date > filters.to) return false;
         if (filters.status && filters.status !== "전체" && order.status !== filters.status) return false;
@@ -4187,7 +4191,7 @@
   function paintTab() {
     const tab = $("doc-tab");
     const record = selectedRecord();
-    let text = TITLES[state.module];
+    let text = supplier && state.module === "orders" ? supplierViewLabel() : TITLES[state.module];
     if (record && state.module === "orders") text = (record.id || "신규") + " 발주";
     else if (record && state.module === "prices") text = record.code + " 단가";
     else if (record && state.module === "items") text = (record.code || "신규") + " 품목";
@@ -8730,6 +8734,7 @@
     if (isPsiView()) return "프로젝트별 PSI";
     if (isSmdQualityView()) return "SMD 양품관리";
     if (state.module === "closing") return "월별 마감";
+    if (supplier && state.module === "orders") return supplierViewLabel();
     return { orders: "발주(양산품) 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정", smd: "SMD", closing: "마감" }[state.module];
   }
   function detailCaption() {

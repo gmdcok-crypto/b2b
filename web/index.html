@@ -41,6 +41,18 @@
     <div class="body">
       <nav class="nav" aria-label="업무 메뉴">
         <p class="nav-label">업무</p>
+        <button type="button" class="nav-item" data-module="orders" data-supplier-view="inbox" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11v8h-11z"/><path d="M2.5 4.5 8 9l5.5-4.5"/></svg>
+          <span>발주서 수신</span>
+        </button>
+        <button type="button" class="nav-item" data-module="orders" data-supplier-view="print" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6V2.5h7V6M4.5 11.5h-2v-5h11v5h-2M4.5 9.5h7v4h-7z"/></svg>
+          <span>발주서 출력</span>
+        </button>
+        <button type="button" class="nav-item" data-module="orders" data-supplier-view="statement" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.2L13 5.2V14.5H4z"/><path d="M6 8h5M6 10.5h5M6 13h3"/></svg>
+          <span>거래명세표 출력</span>
+        </button>
         <div class="nav-tree" data-tree="orders" id="nav-orders">
           <button type="button" class="nav-item nav-parent is-active" data-module="orders" data-tree-toggle="orders" aria-expanded="false">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.2L13 5.2V14.5H4z"/><path d="M9 1.8V5.4h3.4M6 8h5M6 10.5h5"/></svg>

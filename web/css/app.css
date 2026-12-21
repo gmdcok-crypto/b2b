@@ -229,6 +229,7 @@ html.boot .app { visibility: hidden; }
   padding: 0 0 4px;
 }
 .nav-children[hidden] { display: none !important; }
+.nav > .nav-item[hidden], .nav > .nav-tree[hidden] { display: none !important; }
 .nav-item.nav-sub {
   height: 30px;
   padding-left: 34px;
