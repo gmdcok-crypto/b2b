@@ -812,12 +812,12 @@
       const order = selectedOrder();
       const search = { label: "조회", kind: "primary", run: () => toast(countText(filtered().length)) };
       if (state.supplierView === "print") {
-        return [search, "|", { label: "발주서 출력", enable: () => !!order, run: printCurrent }];
+        return [search, "|", { label: "발주서 출력", enable: () => !!order, run: () => (order && order.hasPdf ? openOrderPdf(order) : printCurrent()) }];
       }
       if (state.supplierView === "statement") {
         return [search, "|", { label: "거래명세표 출력", enable: () => order && order.status === "확정", run: printStatementCurrent }];
       }
-      return [search];
+      return [search, "|", { label: "발주서 PDF", enable: () => !!(order && order.hasPdf), run: () => openOrderPdf(order) }];
     }
     if (state.module === "prices") {
       const price = selectedPrice();
@@ -4431,8 +4431,7 @@
     }
   }
 
-  function showPoPdfPreview(pdf) {
-    const url = pdf.output("bloburl");
+  function showPoPdfUrl(url) {
     const old = document.querySelector(".po-pdf-preview");
     if (old) {
       if (old.dataset.url) URL.revokeObjectURL(old.dataset.url);
@@ -4447,6 +4446,28 @@
       wrap.remove();
     });
     document.body.appendChild(wrap);
+  }
+
+  function showPoPdfPreview(pdf) {
+    showPoPdfUrl(pdf.output("bloburl"));
+  }
+
+  function openOrderPdf(order) {
+    if (!order || !order.id) return;
+    fetch(apiBase() + "/orders/" + encodeURIComponent(order.id) + "/pdf", { headers: authHeaders(false) })
+      .then(async (response) => {
+        if (response.status === 401 || response.status === 403) {
+          forceLogout();
+          throw new Error("다시 로그인하세요.");
+        }
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.message || "발주서 PDF를 불러오지 못했습니다.");
+        }
+        return response.blob();
+      })
+      .then((blob) => showPoPdfUrl(URL.createObjectURL(blob)))
+      .catch((err) => toast((err && err.message) || "발주서 PDF를 불러오지 못했습니다."));
   }
 
   function savePoFormPdf() {
@@ -8719,27 +8740,67 @@
       .catch((err) => toast((err && err.message) || "발주서 수량을 저장하지 못했습니다."));
   }
 
+  function isYangsanVendorName(vendorName) {
+    const name = String(vendorName || "").trim();
+    const row = data.vendors.find((vendor) => !vendor.draft && String(vendor.name || "").trim() === name);
+    return !!row && supplierGroupName(row) === "양산품";
+  }
+
   function sendPoSheet() {
+    if (state.poPdfBusy) return;
     ensurePoRange();
     if (Object.keys(state.poDirty).length) {
       toast("변경된 수량을 먼저 저장한 뒤 발송하세요.");
       return;
     }
-    const vendors = poVendorsInView();
-    if (!vendors.length) {
+    const days = poRangeDays();
+    const groups = poPdfGroups(days);
+    if (!days.length || !groups.length) {
       toast("발송할 발주 내용이 없습니다.");
       return;
     }
-    confirmNotice(vendors.length + "개 업체의 발주서를 협력사 포털로 발송할까요?", () => {
+    const vendors = groups.map((group) => group.vendor);
+    const pdfGroups = groups.filter((group) => isYangsanVendorName(group.vendor));
+    const pdfCount = pdfGroups.length;
+    confirmNotice(vendors.length + "개 업체를 협력사 포털로 발송할까요? 양산품 업체(" + pdfCount + "곳)는 PDF 발주서로, 나머지는 발주 양식으로 보냅니다.", () => {
+      state.poPdfBusy = true;
+      toast("발주서 PDF를 만들어 발송하고 있습니다.");
       const issued = poIssuedOn();
       const from = state.poFrom;
       const to = state.poTo;
-      fetch(apiBase() + "/po-sheet/send", {
-        method: "POST",
-        headers: authHeaders(true),
-        body: JSON.stringify({ issued_on: issued, start: from, end: to, vendors: vendors })
-      })
-        .then(async (response) => {
+      const host = el("div", { class: "po-pdf-host" });
+      document.body.appendChild(host);
+      issuePoNumbers()
+        .then(() => {
+          groups.forEach((group) => {
+            group.number = poVendorNumber(group.vendor);
+          });
+          if (groups.some((group) => !group.number)) throw new Error("발주번호를 만들지 못했습니다.");
+          return loadPoPdfLibs();
+        })
+        .then(async () => {
+          const pdfs = [];
+          for (let index = 0; index < pdfGroups.length; index += 1) {
+            const group = pdfGroups[index];
+            host.replaceChildren(buildPoPdfPage(group, days));
+            snapPoPdfSign(host.firstChild);
+            const canvas = await window.html2canvas(host.firstChild, { scale: 2, backgroundColor: "#ffffff" });
+            grayscaleCanvas(canvas);
+            const pdf = new window.jspdf.jsPDF({ orientation: "l", unit: "mm", format: "a3" });
+            addCanvasToPdf(pdf, canvas);
+            const dataUri = pdf.output("datauristring");
+            const b64 = dataUri.indexOf(",") >= 0 ? dataUri.split(",")[1] : dataUri;
+            pdfs.push({
+              vendor: group.vendor,
+              filename: "구매발주서_" + group.vendor + "_" + from + "_" + to + ".pdf",
+              data_base64: b64
+            });
+          }
+          const response = await fetch(apiBase() + "/po-sheet/send", {
+            method: "POST",
+            headers: authHeaders(true),
+            body: JSON.stringify({ issued_on: issued, start: from, end: to, vendors: vendors, pdfs: pdfs })
+          });
           if (response.status === 401 || response.status === 403) {
             forceLogout();
             throw new Error("다시 로그인하세요.");
@@ -8755,9 +8816,13 @@
           renderCommand();
           renderStatus();
           const count = (body.sent || []).length;
-          toast(count + "개 업체 발주서를 발송했습니다. 협력사 포털 발주서 수신에서 확인할 수 있습니다.");
+          toast(count + "개 업체 구매발주서를 발송했습니다. 협력사 포털 발주서 수신에서 확인할 수 있습니다.");
         })
-        .catch((err) => toast((err && err.message) || "발주서를 발송하지 못했습니다."));
+        .catch((err) => toast((err && err.message) || "발주서를 발송하지 못했습니다."))
+        .then(() => {
+          state.poPdfBusy = false;
+          host.remove();
+        });
     });
   }
 

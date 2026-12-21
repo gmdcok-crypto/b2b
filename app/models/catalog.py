@@ -5,7 +5,8 @@
 
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, String, func
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, func
+from sqlalchemy.dialects.mysql import MEDIUMBLOB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -121,6 +122,18 @@ class OrderLine(Base):
     qty: Mapped[float] = mapped_column(Float, default=0, server_default="0")
     unit_price: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     due_date: Mapped[date | None] = mapped_column(Date)
+
+
+class OrderPdf(Base):
+    """발주서 발송 시 저장되는 구매발주서 PDF 파일."""
+
+    __tablename__ = "order_pdfs"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), unique=True)
+    filename: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    pdf_data: Mapped[bytes] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB, "mysql"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
 class AuditLog(Base):

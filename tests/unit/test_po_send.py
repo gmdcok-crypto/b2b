@@ -1,3 +1,4 @@
+import base64
 from datetime import date
 
 from fastapi.testclient import TestClient
@@ -61,6 +62,7 @@ def test_send_po_sheet_creates_confirmed_order_for_supplier(monkeypatch) -> None
         buyer_token, _ = issue_token(get_settings(), "admin", "배종완", role="admin")
         supplier_token, _ = issue_token(get_settings(), "AT", "대한오토텍", role="supplier")
 
+        fake_pdf = b"%PDF-1.4\n%fake-po-pdf\n%%EOF\n"
         res = client.post(
             "/po-sheet/send",
             headers={"Authorization": f"Bearer {buyer_token}"},
@@ -69,11 +71,19 @@ def test_send_po_sheet_creates_confirmed_order_for_supplier(monkeypatch) -> None
                 "start": "2026-12-01",
                 "end": "2026-12-31",
                 "vendors": ["대한오토텍"],
+                "pdfs": [
+                    {
+                        "vendor": "대한오토텍",
+                        "filename": "구매발주서_대한오토텍_2026-12-01_2026-12-31.pdf",
+                        "data_base64": base64.b64encode(fake_pdf).decode("ascii"),
+                    }
+                ],
             },
         )
         assert res.status_code == 200, res.text
         body = res.json()
         assert len(body["sent"]) == 1
+        assert body["sent"][0]["hasPdf"] is True
         doc_no = body["sent"][0]["number"]
         assert doc_no == "20261221001"
 
@@ -84,9 +94,15 @@ def test_send_po_sheet_creates_confirmed_order_for_supplier(monkeypatch) -> None
         assert orders[0]["id"] == doc_no
         assert orders[0]["status"] == "확정"
         assert orders[0]["vendor"] == "대한오토텍"
+        assert orders[0]["hasPdf"] is True
         assert orders[0]["lines"][0]["code"] == "40009429-2"
         assert orders[0]["lines"][0]["qty"] == 120
         assert orders[0]["lines"][0]["price"] == 120
+
+        pdf_res = client.get(f"/orders/{doc_no}/pdf", headers={"Authorization": f"Bearer {supplier_token}"})
+        assert pdf_res.status_code == 200, pdf_res.text
+        assert pdf_res.headers["content-type"] == "application/pdf"
+        assert pdf_res.content == fake_pdf
 
         # Re-sending updates the same order without duplicating
         res2 = client.post(

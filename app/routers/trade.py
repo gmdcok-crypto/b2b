@@ -3,7 +3,9 @@
 import re
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, Form, Header, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -12,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.time import today_kst
 from app.core.tokens import require_buyer, require_roles
-from app.models.catalog import AuditLog, Item, ItemGroup, Order, OrderLine, Price, PriceAttachment, PriceHistory
+from app.models.catalog import AuditLog, Item, ItemGroup, Order, OrderLine, OrderPdf, Price, PriceAttachment, PriceHistory
 from app.models.supplier import Supplier
 from app.routers.suppliers import db_session, find_supplier
 from app.services.audit import actor_name, add_audit, audit_public, caller, money_text
@@ -244,7 +246,7 @@ def line_public(row: OrderLine) -> dict:
     }
 
 
-def order_public(row: Order, supplier: Supplier, lines: list[OrderLine]) -> dict:
+def order_public(row: Order, supplier: Supplier, lines: list[OrderLine], *, has_pdf: bool = False) -> dict:
     ordered = sorted(lines, key=lambda line: line.line_no)
     return {
         "id": row.doc_no,
@@ -256,6 +258,7 @@ def order_public(row: Order, supplier: Supplier, lines: list[OrderLine]) -> dict
         "currency": row.currency or "KRW",
         "vat": row.vat or "별도",
         "note": row.note or "",
+        "hasPdf": has_pdf,
         "lines": [line_public(line) for line in ordered],
     }
 
@@ -967,12 +970,38 @@ def list_orders(
     if scope is not None:
         rows = [row for row in rows if row.supplier_id == scope.id and row.status != "작성"]
     suppliers = supplier_map(db)
-    grouped = lines_for(db, [row.id for row in rows])
+    order_ids = [row.id for row in rows]
+    grouped = lines_for(db, order_ids)
+    pdf_ids = set(db.scalars(select(OrderPdf.order_id).where(OrderPdf.order_id.in_(order_ids))).all()) if order_ids else set()
     return [
-        order_public(row, suppliers[row.supplier_id], grouped.get(row.id, []))
+        order_public(row, suppliers[row.supplier_id], grouped.get(row.id, []), has_pdf=row.id in pdf_ids)
         for row in rows
         if row.supplier_id in suppliers
     ]
+
+
+@router.get("/orders/{doc_no}/pdf")
+def get_order_pdf(
+    doc_no: str,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> Response:
+    scope = scoped_supplier(db, authorization)
+    order = db.scalar(select(Order).where(Order.doc_no == doc_no.strip()))
+    if order is None:
+        raise AppError("not_found", "발주서를 찾을 수 없습니다.", 404)
+    if scope is not None and (order.supplier_id != scope.id or order.status == "작성"):
+        raise AppError("forbidden", "접근 권한이 없습니다.", 403)
+    pdf_row = db.scalar(select(OrderPdf).where(OrderPdf.order_id == order.id))
+    if pdf_row is None:
+        raise AppError("pdf_not_found", "발송된 발주서 PDF가 없습니다.", 404)
+    fname = pdf_row.filename or f"구매발주서_{order.doc_no}.pdf"
+    encoded = quote(fname)
+    return Response(
+        content=pdf_row.pdf_data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"inline; filename=\"po_{order.doc_no}.pdf\"; filename*=UTF-8''{encoded}"},
+    )
 
 
 @router.post("/orders", status_code=201)

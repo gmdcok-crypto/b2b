@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.tokens import require_buyer
-from app.models.catalog import Item, Order, OrderLine, Price
+from app.models.catalog import Item, Order, OrderLine, OrderPdf, Price
 from app.models.po_sheet import PoNumber, PoSheetEntry, PoSheetLine, PoVendor
 from app.models.supplier import Supplier
 from app.routers.suppliers import db_session
@@ -65,6 +66,16 @@ class PoNumbersBody(BaseModel):
     start: str = ""
     end: str = ""
     vendors: list[str] = Field(default_factory=list)
+
+
+class PoSendPdfBody(BaseModel):
+    vendor: str = ""
+    filename: str = ""
+    data_base64: str = ""
+
+
+class PoSendBody(PoNumbersBody):
+    pdfs: list[PoSendPdfBody] = Field(default_factory=list)
 
 
 def _clip(value: str, limit: int) -> str:
@@ -603,7 +614,7 @@ def issue_po_numbers(
 
 @router.post("/po-sheet/send")
 def send_po_sheet(
-    body: PoNumbersBody,
+    body: PoSendBody,
     authorization: str | None = Header(default=None),
     db: Session = Depends(db_session),
 ) -> dict:
@@ -682,6 +693,23 @@ def send_po_sheet(
     for price in db.scalars(select(Price).where(Price.status == "적용중").order_by(Price.id.asc())).all():
         price_by_pair[(price.supplier_id, price.item_id)] = int(price.amount or 0)
 
+    pdf_by_vendor: dict[str, tuple[str, bytes]] = {}
+    for item_pdf in body.pdfs:
+        vkey = _clip(item_pdf.vendor, 100)
+        raw_b64 = (item_pdf.data_base64 or "").strip()
+        if not vkey or not raw_b64:
+            continue
+        if "," in raw_b64 and raw_b64.startswith("data:"):
+            raw_b64 = raw_b64.split(",", 1)[1]
+        try:
+            raw_bytes = base64.b64decode(raw_b64, validate=True)
+        except Exception:
+            raise AppError("invalid_pdf", f"{vkey} PDF 데이터가 올바르지 않습니다.") from None
+        if len(raw_bytes) > 15 * 1024 * 1024:
+            raise AppError("pdf_too_large", f"{vkey} PDF 파일 크기가 너무 큽니다.")
+        fname = _clip(item_pdf.filename or f"구매발주서_{vkey}.pdf", 200)
+        pdf_by_vendor[vkey] = (fname, raw_bytes)
+
     note_text = _clip(f"{start.isoformat()} ~ {end.isoformat()} 구매발주서", 200)
     sent: list[dict] = []
     now = datetime.utcnow()
@@ -732,7 +760,20 @@ def send_po_sheet(
                 )
             )
             line_no += 1
-        sent.append({"vendor": vname, "number": doc_no, "lines": line_no - 1})
+        pdf_entry = pdf_by_vendor.get(vname)
+        if pdf_entry is not None:
+            fname, raw_bytes = pdf_entry
+            existing_pdf = db.scalar(select(OrderPdf).where(OrderPdf.order_id == order.id))
+            if existing_pdf is None:
+                db.add(OrderPdf(order_id=order.id, filename=fname, pdf_data=raw_bytes))
+            else:
+                existing_pdf.filename = fname
+                existing_pdf.pdf_data = raw_bytes
+                existing_pdf.updated_at = now
+        else:
+            # PDF 없이 보내는 업체는 이전 PDF를 지워서 발주 양식만 보이게 한다.
+            db.execute(delete(OrderPdf).where(OrderPdf.order_id == order.id))
+        sent.append({"vendor": vname, "number": doc_no, "lines": line_no - 1, "hasPdf": pdf_entry is not None})
 
     add_audit(
         db,
