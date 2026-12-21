@@ -1,7 +1,7 @@
 """도메인 모델."""
 
 from app.models.buyer import BuyerAccount
-from app.models.catalog import AuditLog, Item, ItemGroup, Order, OrderLine, OrderPdf, Price, PriceAttachment, PriceHistory
+from app.models.catalog import AuditLog, Item, ItemGroup, Order, OrderLine, OrderPdf, OrderReceipt, Price, PriceAttachment, PriceHistory
 from app.models.material import MaterialEntry, MaterialProductMeta
 from app.models.po_sheet import PoNumber, PoSheetEntry, PoSheetLine, PoVendor
 from app.models.product import Bom, BomLine, Company, Product
@@ -29,6 +29,7 @@ __all__ = [
     "Order",
     "OrderLine",
     "OrderPdf",
+    "OrderReceipt",
     "PoNumber",
     "PoSheetEntry",
     "PoSheetLine",

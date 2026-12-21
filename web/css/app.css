@@ -933,6 +933,7 @@ html.boot .app { visibility: hidden; }
     min-height: 12mm;
   }
   .stmt-barcode-svg { width: 92%; height: 9.5mm; display: block; }
+  .stmt-qr-svg { width: 15mm; height: 15mm; display: block; }
   .stmt-barcode-text { font-size: 7.5px; letter-spacing: 0.12em; margin-top: 1px; font-variant-numeric: tabular-nums; }
   .stmt-barcode-placeholder { color: #888; font-size: 12px; font-weight: 700; }
   .stmt-parties { display: flex; gap: 3mm; margin-bottom: 3.5mm; }

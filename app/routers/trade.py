@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.time import today_kst
 from app.core.tokens import require_buyer, require_roles
-from app.models.catalog import AuditLog, Item, ItemGroup, Order, OrderLine, OrderPdf, Price, PriceAttachment, PriceHistory
+from app.models.catalog import AuditLog, Item, ItemGroup, Order, OrderLine, OrderPdf, OrderReceipt, Price, PriceAttachment, PriceHistory
+from app.models.psi import PsiEntry, PsiItem
 from app.models.supplier import Supplier
 from app.routers.suppliers import db_session, find_supplier
 from app.services.audit import actor_name, add_audit, audit_public, caller, money_text
@@ -246,19 +247,32 @@ def line_public(row: OrderLine) -> dict:
     }
 
 
-def order_public(row: Order, supplier: Supplier, lines: list[OrderLine], *, has_pdf: bool = False) -> dict:
+def order_public(
+    row: Order,
+    supplier: Supplier,
+    lines: list[OrderLine],
+    *,
+    has_pdf: bool = False,
+    receipt: OrderReceipt | None = None,
+) -> dict:
     ordered = sorted(lines, key=lambda line: line.line_no)
     return {
         "id": row.doc_no,
         "date": row.order_date.isoformat(),
         "due": row.due_date.isoformat(),
         "vendor": supplier.name,
+        "vendorGroup": supplier.group_name or "",
         "buyer": row.buyer or "",
         "status": row.status,
         "currency": row.currency or "KRW",
         "vat": row.vat or "별도",
         "note": row.note or "",
         "hasPdf": has_pdf,
+        "received": receipt is not None,
+        "receivedDate": "" if receipt is None else receipt.received_date.isoformat(),
+        "receivedBy": "" if receipt is None else (receipt.received_by or ""),
+        "receivedAt": "" if receipt is None or receipt.received_at is None else receipt.received_at.isoformat(timespec="minutes"),
+        "psiApplied": False if receipt is None else bool(receipt.psi_applied),
         "lines": [line_public(line) for line in ordered],
     }
 
@@ -491,7 +505,9 @@ def add_history(
 def published_order(db: Session, row: Order) -> dict:
     supplier = supplier_map(db)[row.supplier_id]
     lines = lines_for(db, [row.id]).get(row.id, [])
-    return order_public(row, supplier, lines)
+    has_pdf = db.scalar(select(OrderPdf.id).where(OrderPdf.order_id == row.id)) is not None
+    receipt = db.scalar(select(OrderReceipt).where(OrderReceipt.order_id == row.id))
+    return order_public(row, supplier, lines, has_pdf=has_pdf, receipt=receipt)
 
 
 def published_price(db: Session, row: Price) -> dict:
@@ -960,6 +976,17 @@ def peek_order_no(
     return {"id": next_order_no(db)}
 
 
+class ReceiveOrderBody(BaseModel):
+    receivedDate: str = ""
+
+
+def _normalize_order_doc_no(doc_no: str) -> str:
+    clean = (doc_no or "").strip()
+    if clean.upper().startswith("TS-"):
+        clean = clean[3:].strip()
+    return clean
+
+
 @router.get("/orders")
 def list_orders(
     authorization: str | None = Header(default=None),
@@ -973,11 +1000,113 @@ def list_orders(
     order_ids = [row.id for row in rows]
     grouped = lines_for(db, order_ids)
     pdf_ids = set(db.scalars(select(OrderPdf.order_id).where(OrderPdf.order_id.in_(order_ids))).all()) if order_ids else set()
+    receipts = (
+        {r.order_id: r for r in db.scalars(select(OrderReceipt).where(OrderReceipt.order_id.in_(order_ids))).all()}
+        if order_ids
+        else {}
+    )
     return [
-        order_public(row, suppliers[row.supplier_id], grouped.get(row.id, []), has_pdf=row.id in pdf_ids)
+        order_public(
+            row,
+            suppliers[row.supplier_id],
+            grouped.get(row.id, []),
+            has_pdf=row.id in pdf_ids,
+            receipt=receipts.get(row.id),
+        )
         for row in rows
         if row.supplier_id in suppliers
     ]
+
+
+@router.get("/orders/{doc_no}")
+def get_order_detail(
+    doc_no: str,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    scope = scoped_supplier(db, authorization)
+    key = _normalize_order_doc_no(doc_no)
+    order = db.scalar(select(Order).where(Order.doc_no == key))
+    if order is None:
+        raise AppError("not_found", "발주서를 찾을 수 없습니다.", 404)
+    if scope is not None and (order.supplier_id != scope.id or order.status == "작성"):
+        raise AppError("forbidden", "접근 권한이 없습니다.", 403)
+    return published_order(db, order)
+
+
+@router.post("/orders/{doc_no}/receive")
+def receive_order(
+    doc_no: str,
+    body: ReceiveOrderBody | None = None,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    actor = require_trade_buyer(authorization)
+    key = _normalize_order_doc_no(doc_no)
+    order = db.scalar(select(Order).where(Order.doc_no == key))
+    if order is None:
+        raise AppError("not_found", "발주서를 찾을 수 없습니다.", 404)
+    if order.status != "확정":
+        raise AppError("invalid_status", "확정된 발주만 입고확인할 수 있습니다.", 409)
+    existing = db.scalar(select(OrderReceipt).where(OrderReceipt.order_id == order.id))
+    if existing is not None:
+        raise AppError("already_received", "이미 입고확인된 발주입니다.", 409)
+
+    raw_date = (body.receivedDate if body else "") or ""
+    received_day = parse_day(raw_date, "입고일", required=True) if raw_date.strip() else date.today()
+    supplier = db.get(Supplier, order.supplier_id)
+    lines = lines_for(db, [order.id]).get(order.id, [])
+
+    psi_updated = 0
+    is_yangsan = supplier is not None and (supplier.group_name or "").strip() == "양산품"
+    if is_yangsan:
+        for line in lines:
+            qty_val = float(line.qty or 0)
+            if qty_val <= 0:
+                continue
+            code = (line.item_code or "").strip()
+            if not code:
+                continue
+            psi_item = db.scalar(select(PsiItem).where(PsiItem.part_no == code).order_by(PsiItem.id.asc()))
+            if psi_item is None:
+                continue
+            entry = db.scalar(
+                select(PsiEntry).where(
+                    PsiEntry.project == psi_item.project,
+                    PsiEntry.part_no == psi_item.part_no,
+                    PsiEntry.row_key == "inbound",
+                    PsiEntry.day == received_day,
+                )
+            )
+            if entry is None:
+                db.add(
+                    PsiEntry(
+                        project=psi_item.project,
+                        part_no=psi_item.part_no,
+                        row_key="inbound",
+                        day=received_day,
+                        qty=qty_val,
+                    )
+                )
+            else:
+                entry.qty = float(entry.qty or 0) + qty_val
+            psi_updated += 1
+
+    db.add(
+        OrderReceipt(
+            order_id=order.id,
+            received_date=received_day,
+            received_by=actor,
+            psi_applied=psi_updated > 0,
+        )
+    )
+    note = f"입고일 {received_day.isoformat()}" + (f" · PSI 입고 {psi_updated}건 반영" if psi_updated else "")
+    audit = add_audit(db, user=actor, action="입고확인", target=order.doc_no, before=order.status, after="입고완료", note=note)
+    db.commit()
+    db.refresh(audit)
+    result = envelope(published_order(db, order), audit)
+    result["psiUpdated"] = psi_updated
+    return result
 
 
 @router.get("/orders/{doc_no}/pdf")

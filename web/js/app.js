@@ -4586,51 +4586,46 @@
     root.append(sign, el("p", { class: "print-note" }, "부가세 별도. " + buyerCompanyName() + " 지정 발주 양식입니다."));
   }
 
-  const CODE39_MAP = {
-    "0": "nnnwwnwnn", "1": "wnnwnnnnw", "2": "nnwwnnnnw", "3": "wnwwnnnnn",
-    "4": "nnnwwnnnw", "5": "wnnwwnnnn", "6": "nnwwwnnnn", "7": "nnnwnnwnw",
-    "8": "wnnwnnwnn", "9": "nnwwnnwnn", "A": "wnnnnwnnw", "B": "nnwnnwnnw",
-    "C": "wnwnnwnnn", "D": "nnnnwwnnw", "E": "wnnnwwnnn", "F": "nnwnwwnnn",
-    "G": "nnnnnwwnw", "H": "wnnnnwwnn", "I": "nnwnnwwnn", "J": "nnnnwwwnn",
-    "K": "wnnnnnnww", "L": "nnwnnnnww", "M": "wnwnnnnwn", "N": "nnnnwnnww",
-    "O": "wnnnwnnwn", "P": "nnwnwnnwn", "Q": "nnnnnnwww", "R": "wnnnnnwwn",
-    "S": "nnwnnnwwn", "T": "nnnnwnwwn", "U": "wwnnnnnnw", "V": "nwwnnnnnw",
-    "W": "wwwnnnnnn", "X": "nwnnwnnnw", "Y": "wwnnwnnnn", "Z": "nwwnwnnnn",
-    "-": "nwnnnnwnw", ".": "wwnnnnwnn", " ": "nwwnnnwnn", "*": "nwnnwnwnn"
-  };
+  function receiveUrlForOrder(orderId) {
+    const clean = String(orderId || "").trim();
+    if (!clean) return "";
+    return "https://inboundcheck.netlify.app/receive.html?po=" + encodeURIComponent(clean);
+  }
 
-  function buildBarcodeSvg(value) {
-    const clean = String(value || "").toUpperCase().replace(/[^0-9A-Z\-. ]/g, "");
-    if (!clean) return null;
-    const encoded = "*" + clean + "*";
-    const ns = "http://www.w3.org/2000/svg";
-    let x = 4;
-    const rects = [];
-    for (let i = 0; i < encoded.length; i += 1) {
-      const pattern = CODE39_MAP[encoded[i]];
-      if (!pattern) continue;
-      for (let j = 0; j < pattern.length; j += 1) {
-        const w = pattern[j] === "w" ? 3 : 1;
-        if (j % 2 === 0) rects.push({ x, w });
-        x += w;
+  function buildQrSvg(text) {
+    if (!text || typeof window.qrcode !== "function") return null;
+    try {
+      const qr = window.qrcode(0, "M");
+      qr.addData(text);
+      qr.make();
+      const count = qr.getModuleCount();
+      const margin = 2;
+      const size = count + margin * 2;
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 " + size + " " + size);
+      svg.setAttribute("class", "stmt-qr-svg");
+      const bg = document.createElementNS(ns, "rect");
+      bg.setAttribute("width", String(size));
+      bg.setAttribute("height", String(size));
+      bg.setAttribute("fill", "#fff");
+      svg.appendChild(bg);
+      for (let r = 0; r < count; r += 1) {
+        for (let c = 0; c < count; c += 1) {
+          if (!qr.isDark(r, c)) continue;
+          const rect = document.createElementNS(ns, "rect");
+          rect.setAttribute("x", String(c + margin));
+          rect.setAttribute("y", String(r + margin));
+          rect.setAttribute("width", "1");
+          rect.setAttribute("height", "1");
+          rect.setAttribute("fill", "#111");
+          svg.appendChild(rect);
+        }
       }
-      x += 1;
+      return svg;
+    } catch (_err) {
+      return null;
     }
-    const width = x + 4;
-    const svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("viewBox", "0 0 " + width + " 36");
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("class", "stmt-barcode-svg");
-    rects.forEach((bar) => {
-      const rect = document.createElementNS(ns, "rect");
-      rect.setAttribute("x", String(bar.x));
-      rect.setAttribute("y", "0");
-      rect.setAttribute("width", String(bar.w));
-      rect.setAttribute("height", "36");
-      rect.setAttribute("fill", "#111");
-      svg.appendChild(rect);
-    });
-    return svg;
   }
 
   function statementDateText(date) {
@@ -4658,14 +4653,15 @@
     );
 
     const barcodeInner = el("div", { class: "stmt-barcode-inner" });
-    const svg = buildBarcodeSvg(order.id || docNo);
+    const qrUrl = receiveUrlForOrder(order.id);
+    const svg = buildQrSvg(qrUrl || order.id || docNo);
     if (svg) {
       barcodeInner.append(svg, el("div", { class: "stmt-barcode-text" }, order.id || docNo));
     } else {
-      barcodeInner.append(el("span", { class: "stmt-barcode-placeholder" }, "바코드"));
+      barcodeInner.append(el("span", { class: "stmt-barcode-placeholder" }, "QR"));
     }
     const barcodeBox = el("div", { class: "stmt-barcode" }, [
-      el("div", { class: "stmt-barcode-label" }, "바코드"),
+      el("div", { class: "stmt-barcode-label" }, "입고확인 QR"),
       barcodeInner
     ]);
     sheet.append(el("div", { class: "stmt-top" }, [meta, barcodeBox]));

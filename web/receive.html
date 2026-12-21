@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#16324f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>입고확인 · (주)지에스테크</title>
+  <link rel="manifest" href="manifest-receive.webmanifest">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", "Noto Sans KR", sans-serif;
+      background: #f4f6f9;
+      color: #1a2430;
+      min-height: 100dvh;
+    }
+    header {
+      background: #16324f;
+      color: #fff;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    header h1 { margin: 0; font-size: 17px; font-weight: 700; }
+    header .user-bar { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    header button {
+      background: rgba(255, 255, 255, 0.16);
+      color: #fff;
+      border: 0;
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    main { max-width: 520px; margin: 0 auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .card {
+      background: #fff;
+      border: 1px solid #dce3ec;
+      border-radius: 10px;
+      padding: 14px;
+      box-shadow: 0 1px 3px rgba(15, 29, 44, 0.05);
+    }
+    .card h2 { margin: 0 0 10px; font-size: 15px; color: #16324f; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #445364; margin-bottom: 10px; }
+    input[type="text"], input[type="password"], input[type="date"] {
+      width: 100%;
+      height: 42px;
+      padding: 0 12px;
+      border: 1px solid #c6d0dc;
+      border-radius: 8px;
+      font-size: 15px;
+      background: #fff;
+    }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row input { flex: 1; }
+    .btn {
+      height: 44px;
+      padding: 0 16px;
+      border: 1px solid #c6d0dc;
+      border-radius: 8px;
+      background: #fff;
+      color: #16324f;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn.primary { background: #16324f; border-color: #16324f; color: #fff; }
+    .btn.success { background: #16794c; border-color: #16794c; color: #fff; width: 100%; height: 48px; font-size: 16px; }
+    .btn.full { width: 100%; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .msg {
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .msg.info { background: #e8f1fb; color: #154373; }
+    .msg.ok { background: #e6f5ee; color: #125c39; font-weight: 600; }
+    .msg.err { background: #fdecec; color: #9c1c1c; }
+    .scanner-wrap {
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #000;
+      margin-top: 10px;
+    }
+    .scanner-wrap video { width: 100%; max-height: 300px; object-fit: cover; display: block; }
+    .scanner-guide {
+      position: absolute;
+      inset: 18% 18%;
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      border-radius: 8px;
+      pointer-events: none;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #e8eef5;
+      color: #16324f;
+    }
+    .badge.yangsan { background: #e3f0ff; color: #0c4a9e; }
+    .badge.done { background: #dff5ea; color: #12613b; }
+    .badge.wait { background: #fff3d6; color: #8a5600; }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: 82px 1fr;
+      gap: 6px 8px;
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+    .meta-grid dt { color: #617182; }
+    .meta-grid dd { margin: 0; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }
+    th, td { border-bottom: 1px solid #e5ebf2; padding: 7px 4px; text-align: left; }
+    th { color: #5b6b7c; font-weight: 600; font-size: 12px; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>입고확인</h1>
+    <div class="user-bar" id="user-bar" hidden>
+      <span id="user-name"></span>
+      <button type="button" id="logout-btn">로그아웃</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" id="login-card">
+      <h2>구매 담당 로그인</h2>
+      <form id="login-form">
+        <label>아이디 <input type="text" id="username" autocomplete="username" required></label>
+        <label>비밀번호 <input type="password" id="password" autocomplete="current-password" required></label>
+        <div class="msg err" id="login-err" hidden></div>
+        <button type="submit" class="btn primary full" style="margin-top: 8px;">로그인</button>
+      </form>
+    </section>
+
+    <section class="card" id="scan-card" hidden>
+      <h2>거래명세표 QR 스캔</h2>
+      <div class="row" style="margin-bottom: 8px;">
+        <button type="button" class="btn primary full" id="scan-btn">카메라로 QR 스캔</button>
+        <button type="button" class="btn" id="scan-stop-btn" hidden>중지</button>
+      </div>
+      <div class="scanner-wrap" id="scanner-wrap" hidden>
+        <video id="video" playsinline muted></video>
+        <div class="scanner-guide"></div>
+      </div>
+      <canvas id="scan-canvas" hidden></canvas>
+      <div class="row" style="margin-top: 10px;">
+        <input type="text" id="po-input" placeholder="발주번호 직접 입력 (예: 20261221001)">
+        <button type="button" class="btn" id="lookup-btn">조회</button>
+      </div>
+    </section>
+
+    <div class="msg info" id="status-msg" hidden></div>
+
+    <section class="card" id="order-card" hidden>
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <h2 id="order-title" style="margin: 0;"></h2>
+        <span class="badge" id="order-badge"></span>
+      </div>
+      <dl class="meta-grid" id="order-meta"></dl>
+      <table>
+        <thead>
+          <tr><th>품번</th><th>품명</th><th class="num">수량</th></tr>
+        </thead>
+        <tbody id="order-lines"></tbody>
+      </table>
+      <div id="receive-controls">
+        <label>입고일 <input type="date" id="receive-date"></label>
+        <button type="button" class="btn success" id="receive-btn">입고확인</button>
+      </div>
+      <div class="msg ok" id="received-info" hidden></div>
+    </section>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="js/vendor/jsqr.min.js"></script>
+  <script>
+    (function () {
+      const TOKEN_KEY = "scm_receive_token";
+      const USER_KEY = "scm_receive_user";
+      const apiBase = String(
+        (window.SCM_CONFIG && window.SCM_CONFIG.apiBase) || "https://b2b-production-dd03.up.railway.app"
+      ).replace(/\/+$/, "");
+
+      const $ = (id) => document.getElementById(id);
+      let currentOrder = null;
+      let stream = null;
+      let scanTimer = 0;
+
+      function todayIso() {
+        const d = new Date();
+        return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      }
+
+      function getToken() { return localStorage.getItem(TOKEN_KEY) || ""; }
+      function setSession(token, name) {
+        localStorage.setItem(TOKEN_KEY, token);
+        localStorage.setItem(USER_KEY, name || "");
+      }
+      function clearSession() {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(USER_KEY);
+      }
+
+      function showMsg(text, kind) {
+        const box = $("status-msg");
+        if (!text) { box.hidden = true; return; }
+        box.className = "msg " + (kind || "info");
+        box.textContent = text;
+        box.hidden = false;
+      }
+
+      function parsePoFromText(raw) {
+        const text = String(raw || "").trim();
+        if (!text) return "";
+        try {
+          const url = new URL(text);
+          const po = url.searchParams.get("po");
+          if (po) return po.trim();
+        } catch (_e) {}
+        return text.replace(/^TS-/i, "").trim();
+      }
+
+      async function apiFetch(path, options) {
+        const opts = Object.assign({ headers: {} }, options || {});
+        const token = getToken();
+        if (token) opts.headers["Authorization"] = "Bearer " + token;
+        const res = await fetch(apiBase + path, opts);
+        const body = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403) {
+          clearSession();
+          syncAuthUI();
+          throw new Error(body.message || "로그인이 필요합니다.");
+        }
+        if (!res.ok) throw new Error(body.message || "요청을 처리하지 못했습니다.");
+        return body;
+      }
+
+      function syncAuthUI() {
+        const loggedIn = !!getToken();
+        $("login-card").hidden = loggedIn;
+        $("scan-card").hidden = !loggedIn;
+        $("user-bar").hidden = !loggedIn;
+        $("user-name").textContent = localStorage.getItem(USER_KEY) || "";
+        if (!loggedIn) {
+          stopScan();
+          $("order-card").hidden = true;
+        }
+      }
+
+      function renderOrder(order) {
+        currentOrder = order;
+        $("order-card").hidden = false;
+        $("order-title").textContent = "발주 " + order.id;
+
+        const badge = $("order-badge");
+        if (order.received) {
+          badge.className = "badge done";
+          badge.textContent = "입고완료";
+        } else if (order.status === "확정") {
+          badge.className = "badge wait";
+          badge.textContent = "입고대기";
+        } else {
+          badge.className = "badge";
+          badge.textContent = order.status || "";
+        }
+
+        const meta = $("order-meta");
+        meta.replaceChildren();
+        const addMeta = (k, v, extraBadge) => {
+          const dt = document.createElement("dt");
+          dt.textContent = k;
+          const dd = document.createElement("dd");
+          dd.textContent = v || "-";
+          if (extraBadge) {
+            const sp = document.createElement("span");
+            sp.className = "badge yangsan";
+            sp.style.marginLeft = "6px";
+            sp.textContent = extraBadge;
+            dd.appendChild(sp);
+          }
+          meta.append(dt, dd);
+        };
+        addMeta("협력사", order.vendor, order.vendorGroup === "양산품" ? "양산품 · PSI 반영" : (order.vendorGroup || ""));
+        addMeta("발주일", order.date);
+        addMeta("납기일", order.due);
+        if (order.note) addMeta("비고", order.note);
+
+        const tbody = $("order-lines");
+        tbody.replaceChildren();
+        (order.lines || []).forEach((line) => {
+          const tr = document.createElement("tr");
+          const tdCode = document.createElement("td");
+          tdCode.textContent = line.code || "";
+          const tdName = document.createElement("td");
+          tdName.textContent = line.name || "";
+          const tdQty = document.createElement("td");
+          tdQty.className = "num";
+          tdQty.textContent = Number(line.qty || 0).toLocaleString("ko-KR");
+          tr.append(tdCode, tdName, tdQty);
+          tbody.appendChild(tr);
+        });
+
+        if (order.received) {
+          $("receive-controls").hidden = true;
+          const info = $("received-info");
+          info.hidden = false;
+          info.textContent =
+            "입고완료 (" +
+            (order.receivedDate || "") +
+            (order.receivedBy ? " · " + order.receivedBy : "") +
+            (order.psiApplied ? " · PSI 입고 반영됨" : "") +
+            ")";
+        } else {
+          $("received-info").hidden = true;
+          $("receive-controls").hidden = false;
+          $("receive-date").value = todayIso();
+          $("receive-btn").disabled = order.status !== "확정";
+        }
+      }
+
+      async function loadOrder(rawPo) {
+        const po = parsePoFromText(rawPo);
+        if (!po) { showMsg("발주번호를 입력하세요.", "err"); return; }
+        $("po-input").value = po;
+        showMsg("발주 조회 중...", "info");
+        try {
+          const order = await apiFetch("/orders/" + encodeURIComponent(po));
+          showMsg("", "info");
+          renderOrder(order);
+        } catch (err) {
+          $("order-card").hidden = true;
+          showMsg(err.message || "발주를 찾을 수 없습니다.", "err");
+        }
+      }
+
+      function stopScan() {
+        if (scanTimer) { cancelAnimationFrame(scanTimer); scanTimer = 0; }
+        if (stream) {
+          stream.getTracks().forEach((t) => t.stop());
+          stream = null;
+        }
+        $("scanner-wrap").hidden = true;
+        $("scan-stop-btn").hidden = true;
+        $("scan-btn").disabled = false;
+      }
+
+      async function startScan() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showMsg("이 브라우저에서는 카메라를 열 수 없습니다. 발주번호를 직접 입력하세요.", "err");
+          return;
+        }
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+          const video = $("video");
+          video.srcObject = stream;
+          await video.play();
+          $("scanner-wrap").hidden = false;
+          $("scan-stop-btn").hidden = false;
+          $("scan-btn").disabled = true;
+          showMsg("거래명세표의 QR코드를 화면 중앙에 맞춰주세요.", "info");
+
+          const detector = "BarcodeDetector" in window ? new window.BarcodeDetector({ formats: ["qr_code"] }) : null;
+          const canvas = $("scan-canvas");
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+          const tick = async () => {
+            if (!stream) return;
+            if (video.readyState >= 2) {
+              try {
+                let found = "";
+                if (detector) {
+                  const codes = await detector.detect(video);
+                  if (codes && codes.length) found = codes[0].rawValue || "";
+                } else if (typeof window.jsQR === "function") {
+                  canvas.width = video.videoWidth;
+                  canvas.height = video.videoHeight;
+                  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                  const code = window.jsQR(img.data, img.width, img.height);
+                  if (code && code.data) found = code.data;
+                }
+                if (found) {
+                  stopScan();
+                  loadOrder(found);
+                  return;
+                }
+              } catch (_e) {}
+            }
+            scanTimer = requestAnimationFrame(tick);
+          };
+          scanTimer = requestAnimationFrame(tick);
+        } catch (err) {
+          stopScan();
+          showMsg("카메라 권한을 허용해 주세요. (" + (err.message || "") + ")", "err");
+        }
+      }
+
+      $("login-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        $("login-err").hidden = true;
+        try {
+          const res = await fetch(apiBase + "/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              username: $("username").value.trim(),
+              password: $("password").value
+            })
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(body.message || "로그인에 실패했습니다.");
+          setSession(body.token, (body.user && body.user.name) || $("username").value.trim());
+          syncAuthUI();
+          const poParam = new URLSearchParams(location.search).get("po");
+          if (poParam) loadOrder(poParam);
+        } catch (err) {
+          $("login-err").textContent = err.message || "로그인에 실패했습니다.";
+          $("login-err").hidden = false;
+        }
+      });
+
+      $("logout-btn").addEventListener("click", () => {
+        clearSession();
+        syncAuthUI();
+      });
+
+      $("scan-btn").addEventListener("click", startScan);
+      $("scan-stop-btn").addEventListener("click", stopScan);
+      $("lookup-btn").addEventListener("click", () => loadOrder($("po-input").value));
+      $("po-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") loadOrder($("po-input").value);
+      });
+
+      $("receive-btn").addEventListener("click", async () => {
+        if (!currentOrder) return;
+        $("receive-btn").disabled = true;
+        try {
+          const body = await apiFetch("/orders/" + encodeURIComponent(currentOrder.id) + "/receive", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ receivedDate: $("receive-date").value || todayIso() })
+          });
+          renderOrder(body.record);
+          const psiCount = Number(body.psiUpdated || 0);
+          showMsg(
+            "입고확인 완료!" + (psiCount > 0 ? " (양산품 PSI 입고 " + psiCount + "건 반영)" : ""),
+            "ok"
+          );
+        } catch (err) {
+          $("receive-btn").disabled = false;
+          showMsg(err.message || "입고확인에 실패했습니다.", "err");
+        }
+      });
+
+      syncAuthUI();
+      if (getToken()) {
+        const poParam = new URLSearchParams(location.search).get("po");
+        if (poParam) loadOrder(poParam);
+      }
+    })();
+  </script>
+</body>
+</html>

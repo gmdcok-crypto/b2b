@@ -1,0 +1,9 @@
+{
+  "name": "(주)지에스테크 입고확인",
+  "short_name": "입고확인",
+  "start_url": "/receive.html",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#16324f",
+  "lang": "ko"
+}

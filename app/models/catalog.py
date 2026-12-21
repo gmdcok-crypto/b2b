@@ -5,7 +5,7 @@
 
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, func
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, func
 from sqlalchemy.dialects.mysql import MEDIUMBLOB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -134,6 +134,19 @@ class OrderPdf(Base):
     filename: Mapped[str] = mapped_column(String(200), default="", server_default="")
     pdf_data: Mapped[bytes] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB, "mysql"))
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class OrderReceipt(Base):
+    """모바일 QR 입고확인 기록. 발주당 1회만 기록해 중복 입고를 막는다."""
+
+    __tablename__ = "order_receipts"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), unique=True)
+    received_date: Mapped[date] = mapped_column(Date)
+    received_by: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    psi_applied: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    received_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class AuditLog(Base):
