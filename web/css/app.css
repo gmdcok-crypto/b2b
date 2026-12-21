@@ -891,34 +891,32 @@ html.boot .app { visibility: hidden; }
     page: statement;
     width: 100%;
     max-width: 194mm;
-    max-height: 138mm;
     margin: 0;
-    overflow: hidden;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  .stmt-sheet { width: 100%; font-size: 7.5px; line-height: 1.2; color: #111; }
+  .stmt-sheet { width: 100%; font-size: 7.5px; line-height: 1.15; color: #111; }
   .stmt-sheet table { margin-bottom: 0; font-size: 7.5px; table-layout: fixed; }
-  .stmt-sheet th, .stmt-sheet td { border: 1px solid #222; padding: 1.5px 3px; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; }
+  .stmt-sheet th, .stmt-sheet td { border: 1px solid #222; padding: 1px 3px; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; }
   .stmt-sheet td.center, .stmt-sheet th.center { text-align: center; }
   .stmt-title {
     border: 1px solid #222;
     background: #d9d9d9;
     text-align: center;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
     letter-spacing: 0.45em;
-    padding: 3px 0;
-    margin-bottom: 2mm;
+    padding: 2px 0;
+    margin-bottom: 1.5mm;
   }
-  .stmt-top { display: flex; gap: 3mm; align-items: stretch; margin-bottom: 2mm; }
+  .stmt-top { display: flex; gap: 3mm; align-items: stretch; margin-bottom: 1.5mm; }
   .stmt-meta { flex: 1 1 54%; }
   .stmt-meta th { width: 26%; background: #d9d9d9; text-align: center; font-weight: 700; }
-  .stmt-meta td { height: 5.2mm; }
+  .stmt-meta td { height: 4.4mm; }
   .stmt-barcode {
     flex: 1 1 44%;
     border: 1px solid #222;
-    padding: 1.5mm 2mm;
+    padding: 1mm 2mm;
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -933,21 +931,21 @@ html.boot .app { visibility: hidden; }
     align-items: center;
     justify-content: center;
     gap: 2.5mm;
-    padding: 1mm 2.5mm;
+    padding: 0.8mm 2mm;
   }
   .stmt-barcode-svg { width: 92%; height: 9.5mm; display: block; }
-  .stmt-qr-svg { width: 13mm; height: 13mm; display: block; }
+  .stmt-qr-svg { width: 11.5mm; height: 11.5mm; display: block; }
   .stmt-barcode-text { font-size: 7.5px; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
   .stmt-barcode-placeholder { color: #888; font-size: 11px; font-weight: 700; }
-  .stmt-parties { display: flex; gap: 3mm; margin-bottom: 2mm; }
+  .stmt-parties { display: flex; gap: 3mm; margin-bottom: 1.5mm; }
   .stmt-party { flex: 1 1 50%; }
-  .stmt-party-head { background: #d9d9d9; text-align: center; font-weight: 700; font-size: 8px; padding: 2px 4px; }
+  .stmt-party-head { background: #d9d9d9; text-align: center; font-weight: 700; font-size: 8px; padding: 1.5px 4px; }
   .stmt-party th.lab { background: #efefef; text-align: center; font-weight: 600; white-space: nowrap; overflow: visible; }
   .stmt-party th.lab-sm { background: #efefef; text-align: center; font-weight: 600; white-space: nowrap; overflow: visible; }
-  .stmt-party td { height: 4mm; }
-  .stmt-items { margin-bottom: 2mm !important; }
-  .stmt-items th { background: #d9d9d9; text-align: center; font-weight: 700; padding: 2px 2px; height: 4.2mm; }
-  .stmt-items td { height: 3.7mm; }
+  .stmt-party td { height: 3.3mm; }
+  .stmt-items { margin-bottom: 1.5mm !important; }
+  .stmt-items th { background: #d9d9d9; text-align: center; font-weight: 700; padding: 1.5px 2px; height: 3.8mm; }
+  .stmt-items td { height: 3.4mm; }
   .stmt-items .col-no { width: 5%; }
   .stmt-items .col-code { width: 16%; }
   .stmt-items .col-name { width: 27%; }
