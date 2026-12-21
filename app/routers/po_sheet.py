@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.tokens import require_buyer
-from app.models.catalog import Item
+from app.models.catalog import Item, Order, OrderLine, Price
 from app.models.po_sheet import PoNumber, PoSheetEntry, PoSheetLine, PoVendor
 from app.models.supplier import Supplier
 from app.routers.suppliers import db_session
@@ -599,3 +599,151 @@ def issue_po_numbers(
         )
     db.commit()
     return {"numbers": [{"vendor": row["vendor"], "number": row["number"]} for row in assigned]}
+
+
+@router.post("/po-sheet/send")
+def send_po_sheet(
+    body: PoNumbersBody,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    user = actor_name(authorization)
+    require_buyer(authorization)
+    if len(body.vendors) > 200:
+        raise AppError("too_many", "한 번에 200개 업체까지만 발송할 수 있습니다.")
+    issued = _parse_day(body.issued_on)
+    start = _parse_day(body.start)
+    end = _parse_day(body.end)
+    if end < start:
+        raise AppError("invalid_range", "종료일은 시작일 이후여야 합니다.")
+
+    requested = []
+    seen_req: set[str] = set()
+    for raw in body.vendors:
+        name = _clip(raw, 100)
+        if name and name not in seen_req:
+            seen_req.add(name)
+            requested.append(name)
+
+    line_rows = db.scalars(select(PoSheetLine).order_by(PoSheetLine.sort_order, PoSheetLine.id)).all()
+    if requested:
+        line_rows = [row for row in line_rows if _clip(row.vendor, 100) in seen_req]
+
+    entry_rows = db.scalars(
+        select(PoSheetEntry).where(
+            PoSheetEntry.kind == "발주",
+            PoSheetEntry.day >= start,
+            PoSheetEntry.day <= end,
+            PoSheetEntry.qty > 0,
+        )
+    ).all()
+    qty_by_code: dict[str, float] = {}
+    for entry in entry_rows:
+        code = _sheet_code(entry.item_code)
+        if code:
+            qty_by_code[code] = qty_by_code.get(code, 0.0) + float(entry.qty or 0)
+
+    vendor_lines: dict[str, list[tuple[PoSheetLine, float]]] = {}
+    vendor_order: list[str] = []
+    for row in line_rows:
+        vname = _clip(row.vendor, 100)
+        code = _sheet_code(row.item_code)
+        total = qty_by_code.get(code, 0.0)
+        if not vname or not code or total <= 0:
+            continue
+        if vname not in vendor_lines:
+            vendor_lines[vname] = []
+            vendor_order.append(vname)
+        vendor_lines[vname].append((row, total))
+
+    if not vendor_order:
+        raise AppError("empty_send", "발송할 발주 수량이 없습니다.")
+
+    by_id, by_code, by_name = _supplier_index(db)
+    po_vendors = db.scalars(select(PoVendor)).all()
+    pv_by_name = {_clip(pv.name, 100): pv for pv in po_vendors}
+    suppliers_for_vendor: dict[str, Supplier] = {}
+    for vname in vendor_order:
+        pv = pv_by_name.get(vname)
+        sup = _supplier_for_vendor(pv, by_id, by_code, by_name) if pv else by_name.get(vname)
+        if sup is None:
+            raise AppError("unknown_supplier", f"{vname} 협력사를 찾을 수 없습니다.")
+        suppliers_for_vendor[vname] = sup
+
+    assigned = assign_po_numbers(db, issued, start, end, vendor_order)
+    number_by_vendor = {row["vendor"]: row["number"] for row in assigned}
+
+    items_by_code = {
+        (row.code or "").strip().upper(): row
+        for row in db.scalars(select(Item)).all()
+        if (row.code or "").strip()
+    }
+    price_by_pair: dict[tuple[int, int], int] = {}
+    for price in db.scalars(select(Price).where(Price.status == "적용중").order_by(Price.id.asc())).all():
+        price_by_pair[(price.supplier_id, price.item_id)] = int(price.amount or 0)
+
+    note_text = _clip(f"{start.isoformat()} ~ {end.isoformat()} 구매발주서", 200)
+    sent: list[dict] = []
+    now = datetime.utcnow()
+    for vname in vendor_order:
+        doc_no = number_by_vendor[vname]
+        sup = suppliers_for_vendor[vname]
+        order = db.scalar(select(Order).where(Order.doc_no == doc_no))
+        if order is None:
+            order = Order(
+                doc_no=doc_no,
+                order_date=issued,
+                due_date=end,
+                supplier_id=sup.id,
+                buyer=_clip(user, 50),
+                status="확정",
+                currency="KRW",
+                vat="별도",
+                note=note_text,
+            )
+            db.add(order)
+            db.flush()
+        else:
+            order.order_date = issued
+            order.due_date = end
+            order.supplier_id = sup.id
+            order.buyer = _clip(user, 50)
+            order.status = "확정"
+            order.note = note_text
+            order.updated_at = now
+            db.execute(delete(OrderLine).where(OrderLine.order_id == order.id))
+
+        line_no = 1
+        for line, total in vendor_lines[vname]:
+            code = _sheet_code(line.item_code)
+            item = items_by_code.get(code)
+            unit_price = price_by_pair.get((sup.id, item.id), 0) if item else 0
+            db.add(
+                OrderLine(
+                    order_id=order.id,
+                    line_no=line_no,
+                    item_code=_clip(code, 20),
+                    name=_clip((item.name if item else line.item_name) or code, 100),
+                    spec=_clip((item.spec if item else "") or "", 120),
+                    unit=_clip((item.unit if item else "EA") or "EA", 10),
+                    qty=total,
+                    unit_price=unit_price,
+                    due_date=end,
+                )
+            )
+            line_no += 1
+        sent.append({"vendor": vname, "number": doc_no, "lines": line_no - 1})
+
+    add_audit(
+        db,
+        user=user,
+        action="발송",
+        target="발주서",
+        after=", ".join(row["number"] for row in sent),
+        note=f"{len(sent)}개 업체 발주서 발송",
+    )
+    db.commit()
+    return {
+        "sent": sent,
+        "numbers": [{"vendor": row["vendor"], "number": row["number"]} for row in assigned],
+    }

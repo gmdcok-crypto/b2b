@@ -441,7 +441,8 @@
             run: savePoQuantities
           },
           "|",
-          { label: "PDF", enable: () => (state.poLines || []).length > 0, run: savePoFormPdf }
+          { label: "PDF", enable: () => (state.poLines || []).length > 0, run: savePoFormPdf },
+          { label: "발주서 발송", kind: "primary", enable: () => (state.poLines || []).length > 0, run: sendPoSheet }
         ];
       }
       if (isPoVendorView()) {
@@ -8716,6 +8717,48 @@
         paintTab();
       })
       .catch((err) => toast((err && err.message) || "발주서 수량을 저장하지 못했습니다."));
+  }
+
+  function sendPoSheet() {
+    ensurePoRange();
+    if (Object.keys(state.poDirty).length) {
+      toast("변경된 수량을 먼저 저장한 뒤 발송하세요.");
+      return;
+    }
+    const vendors = poVendorsInView();
+    if (!vendors.length) {
+      toast("발송할 발주 내용이 없습니다.");
+      return;
+    }
+    confirmNotice(vendors.length + "개 업체의 발주서를 협력사 포털로 발송할까요?", () => {
+      const issued = poIssuedOn();
+      const from = state.poFrom;
+      const to = state.poTo;
+      fetch(apiBase() + "/po-sheet/send", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({ issued_on: issued, start: from, end: to, vendors: vendors })
+      })
+        .then(async (response) => {
+          if (response.status === 401 || response.status === 403) {
+            forceLogout();
+            throw new Error("다시 로그인하세요.");
+          }
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.message || "발주서를 발송하지 못했습니다.");
+          return body;
+        })
+        .then((body) => {
+          rememberPoNumbers(issued, from, to, body.numbers || []);
+          loadSuppliers();
+          paintList();
+          renderCommand();
+          renderStatus();
+          const count = (body.sent || []).length;
+          toast(count + "개 업체 발주서를 발송했습니다. 협력사 포털 발주서 수신에서 확인할 수 있습니다.");
+        })
+        .catch((err) => toast((err && err.message) || "발주서를 발송하지 못했습니다."));
+    });
   }
 
   function listCaption() {
