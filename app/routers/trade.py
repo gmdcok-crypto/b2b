@@ -976,8 +976,14 @@ def peek_order_no(
     return {"id": next_order_no(db)}
 
 
+class ReceiveLineBody(BaseModel):
+    code: str = ""
+    qty: float = 0
+
+
 class ReceiveOrderBody(BaseModel):
     receivedDate: str = ""
+    lines: list[ReceiveLineBody] | None = None
 
 
 def _normalize_order_doc_no(doc_no: str) -> str:
@@ -1034,14 +1040,12 @@ def get_order_detail(
     return published_order(db, order)
 
 
-@router.post("/orders/{doc_no}/receive")
-def receive_order(
+def _execute_order_receive(
+    db: Session,
     doc_no: str,
-    body: ReceiveOrderBody | None = None,
-    authorization: str | None = Header(default=None),
-    db: Session = Depends(db_session),
+    body: ReceiveOrderBody | None,
+    actor: str,
 ) -> dict:
-    actor = require_trade_buyer(authorization)
     key = _normalize_order_doc_no(doc_no)
     order = db.scalar(select(Order).where(Order.doc_no == key))
     if order is None:
@@ -1057,15 +1061,22 @@ def receive_order(
     supplier = db.get(Supplier, order.supplier_id)
     lines = lines_for(db, [order.id]).get(order.id, [])
 
+    override_qty: dict[str, float] = {}
+    if body and body.lines is not None:
+        for item in body.lines:
+            c = (item.code or "").strip()
+            if c:
+                override_qty[c] = max(0.0, float(item.qty or 0))
+
     psi_updated = 0
     is_yangsan = supplier is not None and (supplier.group_name or "").strip() == "양산품"
     if is_yangsan:
         for line in lines:
-            qty_val = float(line.qty or 0)
-            if qty_val <= 0:
-                continue
             code = (line.item_code or "").strip()
             if not code:
+                continue
+            qty_val = override_qty[code] if code in override_qty else float(line.qty or 0)
+            if qty_val <= 0:
                 continue
             psi_item = db.scalar(select(PsiItem).where(PsiItem.part_no == code).order_by(PsiItem.id.asc()))
             if psi_item is None:
@@ -1107,6 +1118,38 @@ def receive_order(
     result = envelope(published_order(db, order), audit)
     result["psiUpdated"] = psi_updated
     return result
+
+
+@router.post("/orders/{doc_no}/receive")
+def receive_order(
+    doc_no: str,
+    body: ReceiveOrderBody | None = None,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(db_session),
+) -> dict:
+    actor = require_trade_buyer(authorization)
+    return _execute_order_receive(db, doc_no, body, actor)
+
+
+@router.get("/public/orders/{doc_no}")
+def get_public_order_detail(
+    doc_no: str,
+    db: Session = Depends(db_session),
+) -> dict:
+    key = _normalize_order_doc_no(doc_no)
+    order = db.scalar(select(Order).where(Order.doc_no == key))
+    if order is None or order.status == "작성":
+        raise AppError("not_found", "발주서를 찾을 수 없습니다.", 404)
+    return published_order(db, order)
+
+
+@router.post("/public/orders/{doc_no}/receive")
+def receive_public_order(
+    doc_no: str,
+    body: ReceiveOrderBody | None = None,
+    db: Session = Depends(db_session),
+) -> dict:
+    return _execute_order_receive(db, doc_no, body, "모바일QR")
 
 
 @router.get("/orders/{doc_no}/pdf")

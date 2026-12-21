@@ -29,16 +29,7 @@
       z-index: 10;
     }
     header h1 { margin: 0; font-size: 17px; font-weight: 700; }
-    header .user-bar { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-    header button {
-      background: rgba(255, 255, 255, 0.16);
-      color: #fff;
-      border: 0;
-      border-radius: 6px;
-      padding: 6px 10px;
-      font-size: 12px;
-      cursor: pointer;
-    }
+    header .sub { font-size: 12px; opacity: 0.85; }
     main { max-width: 520px; margin: 0 auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
     .card {
       background: #fff;
@@ -49,7 +40,7 @@
     }
     .card h2 { margin: 0 0 10px; font-size: 15px; color: #16324f; }
     label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #445364; margin-bottom: 10px; }
-    input[type="text"], input[type="password"], input[type="date"] {
+    input[type="text"], input[type="date"] {
       width: 100%;
       height: 42px;
       padding: 0 12px;
@@ -58,6 +49,19 @@
       font-size: 15px;
       background: #fff;
     }
+    .qty-input {
+      width: 82px;
+      height: 36px;
+      padding: 0 8px;
+      border: 1px solid #9eb0c4;
+      border-radius: 6px;
+      font-size: 15px;
+      font-weight: 700;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      background: #fffdf5;
+    }
+    .qty-input:disabled { background: #f3f5f8; border-color: #dce3ec; color: #4a5a6a; }
     .row { display: flex; gap: 8px; align-items: center; }
     .row input { flex: 1; }
     .btn {
@@ -117,7 +121,7 @@
     .badge.wait { background: #fff3d6; color: #8a5600; }
     .meta-grid {
       display: grid;
-      grid-template-columns: 82px 1fr;
+      grid-template-columns: 78px 1fr;
       gap: 6px 8px;
       font-size: 13px;
       margin-bottom: 12px;
@@ -125,34 +129,43 @@
     .meta-grid dt { color: #617182; }
     .meta-grid dd { margin: 0; font-weight: 600; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }
-    th, td { border-bottom: 1px solid #e5ebf2; padding: 7px 4px; text-align: left; }
+    th, td { border-bottom: 1px solid #e5ebf2; padding: 8px 4px; text-align: left; vertical-align: middle; }
     th { color: #5b6b7c; font-weight: 600; font-size: 12px; }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .item-sub { font-size: 11px; color: #687889; margin-top: 2px; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <header>
     <h1>입고확인</h1>
-    <div class="user-bar" id="user-bar" hidden>
-      <span id="user-name"></span>
-      <button type="button" id="logout-btn">로그아웃</button>
-    </div>
+    <span class="sub">(주)지에스테크</span>
   </header>
 
   <main>
-    <section class="card" id="login-card">
-      <h2>구매 담당 로그인</h2>
-      <form id="login-form">
-        <label>아이디 <input type="text" id="username" autocomplete="username" required></label>
-        <label>비밀번호 <input type="password" id="password" autocomplete="current-password" required></label>
-        <div class="msg err" id="login-err" hidden></div>
-        <button type="submit" class="btn primary full" style="margin-top: 8px;">로그인</button>
-      </form>
+    <div class="msg info" id="status-msg" hidden></div>
+
+    <section class="card" id="order-card" hidden>
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <h2 id="order-title" style="margin: 0;"></h2>
+        <span class="badge" id="order-badge"></span>
+      </div>
+      <dl class="meta-grid" id="order-meta"></dl>
+      <table>
+        <thead>
+          <tr><th>품명 / 품번</th><th class="num">입고수량</th></tr>
+        </thead>
+        <tbody id="order-lines"></tbody>
+      </table>
+      <div id="receive-controls">
+        <label>입고일 <input type="date" id="receive-date"></label>
+        <button type="button" class="btn success" id="receive-btn">입고확인</button>
+      </div>
+      <div class="msg ok" id="received-info" hidden></div>
     </section>
 
-    <section class="card" id="scan-card" hidden>
-      <h2>거래명세표 QR 스캔</h2>
+    <section class="card" id="scan-card">
+      <h2>거래명세표 QR 스캔 / 조회</h2>
       <div class="row" style="margin-bottom: 8px;">
         <button type="button" class="btn primary full" id="scan-btn">카메라로 QR 스캔</button>
         <button type="button" class="btn" id="scan-stop-btn" hidden>중지</button>
@@ -167,35 +180,12 @@
         <button type="button" class="btn" id="lookup-btn">조회</button>
       </div>
     </section>
-
-    <div class="msg info" id="status-msg" hidden></div>
-
-    <section class="card" id="order-card" hidden>
-      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
-        <h2 id="order-title" style="margin: 0;"></h2>
-        <span class="badge" id="order-badge"></span>
-      </div>
-      <dl class="meta-grid" id="order-meta"></dl>
-      <table>
-        <thead>
-          <tr><th>품번</th><th>품명</th><th class="num">수량</th></tr>
-        </thead>
-        <tbody id="order-lines"></tbody>
-      </table>
-      <div id="receive-controls">
-        <label>입고일 <input type="date" id="receive-date"></label>
-        <button type="button" class="btn success" id="receive-btn">입고확인</button>
-      </div>
-      <div class="msg ok" id="received-info" hidden></div>
-    </section>
   </main>
 
   <script src="config.js"></script>
   <script src="js/vendor/jsqr.min.js"></script>
   <script>
     (function () {
-      const TOKEN_KEY = "scm_receive_token";
-      const USER_KEY = "scm_receive_user";
       const apiBase = String(
         (window.SCM_CONFIG && window.SCM_CONFIG.apiBase) || "https://b2b-production-dd03.up.railway.app"
       ).replace(/\/+$/, "");
@@ -208,16 +198,6 @@
       function todayIso() {
         const d = new Date();
         return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-      }
-
-      function getToken() { return localStorage.getItem(TOKEN_KEY) || ""; }
-      function setSession(token, name) {
-        localStorage.setItem(TOKEN_KEY, token);
-        localStorage.setItem(USER_KEY, name || "");
-      }
-      function clearSession() {
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(USER_KEY);
       }
 
       function showMsg(text, kind) {
@@ -241,29 +221,10 @@
 
       async function apiFetch(path, options) {
         const opts = Object.assign({ headers: {} }, options || {});
-        const token = getToken();
-        if (token) opts.headers["Authorization"] = "Bearer " + token;
         const res = await fetch(apiBase + path, opts);
         const body = await res.json().catch(() => ({}));
-        if (res.status === 401 || res.status === 403) {
-          clearSession();
-          syncAuthUI();
-          throw new Error(body.message || "로그인이 필요합니다.");
-        }
         if (!res.ok) throw new Error(body.message || "요청을 처리하지 못했습니다.");
         return body;
-      }
-
-      function syncAuthUI() {
-        const loggedIn = !!getToken();
-        $("login-card").hidden = loggedIn;
-        $("scan-card").hidden = !loggedIn;
-        $("user-bar").hidden = !loggedIn;
-        $("user-name").textContent = localStorage.getItem(USER_KEY) || "";
-        if (!loggedIn) {
-          stopScan();
-          $("order-card").hidden = true;
-        }
       }
 
       function renderOrder(order) {
@@ -308,14 +269,29 @@
         tbody.replaceChildren();
         (order.lines || []).forEach((line) => {
           const tr = document.createElement("tr");
-          const tdCode = document.createElement("td");
-          tdCode.textContent = line.code || "";
-          const tdName = document.createElement("td");
-          tdName.textContent = line.name || "";
+          const tdInfo = document.createElement("td");
+          const nameDiv = document.createElement("div");
+          nameDiv.style.fontWeight = "600";
+          nameDiv.textContent = line.name || line.code || "";
+          const subDiv = document.createElement("div");
+          subDiv.className = "item-sub";
+          subDiv.textContent = [line.code, line.spec, line.unit].filter(Boolean).join(" · ");
+          tdInfo.append(nameDiv, subDiv);
+
           const tdQty = document.createElement("td");
           tdQty.className = "num";
-          tdQty.textContent = Number(line.qty || 0).toLocaleString("ko-KR");
-          tr.append(tdCode, tdName, tdQty);
+          const input = document.createElement("input");
+          input.type = "number";
+          input.inputMode = "decimal";
+          input.step = "any";
+          input.min = "0";
+          input.className = "qty-input";
+          input.dataset.code = line.code || "";
+          input.value = String(line.qty ?? 0);
+          input.disabled = !!order.received || order.status !== "확정";
+          tdQty.appendChild(input);
+
+          tr.append(tdInfo, tdQty);
           tbody.appendChild(tr);
         });
 
@@ -326,7 +302,6 @@
           info.textContent =
             "입고완료 (" +
             (order.receivedDate || "") +
-            (order.receivedBy ? " · " + order.receivedBy : "") +
             (order.psiApplied ? " · PSI 입고 반영됨" : "") +
             ")";
         } else {
@@ -343,7 +318,7 @@
         $("po-input").value = po;
         showMsg("발주 조회 중...", "info");
         try {
-          const order = await apiFetch("/orders/" + encodeURIComponent(po));
+          const order = await apiFetch("/public/orders/" + encodeURIComponent(po));
           showMsg("", "info");
           renderOrder(order);
         } catch (err) {
@@ -414,35 +389,6 @@
         }
       }
 
-      $("login-form").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        $("login-err").hidden = true;
-        try {
-          const res = await fetch(apiBase + "/auth/login", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              username: $("username").value.trim(),
-              password: $("password").value
-            })
-          });
-          const body = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(body.message || "로그인에 실패했습니다.");
-          setSession(body.token, (body.user && body.user.name) || $("username").value.trim());
-          syncAuthUI();
-          const poParam = new URLSearchParams(location.search).get("po");
-          if (poParam) loadOrder(poParam);
-        } catch (err) {
-          $("login-err").textContent = err.message || "로그인에 실패했습니다.";
-          $("login-err").hidden = false;
-        }
-      });
-
-      $("logout-btn").addEventListener("click", () => {
-        clearSession();
-        syncAuthUI();
-      });
-
       $("scan-btn").addEventListener("click", startScan);
       $("scan-stop-btn").addEventListener("click", stopScan);
       $("lookup-btn").addEventListener("click", () => loadOrder($("po-input").value));
@@ -452,12 +398,19 @@
 
       $("receive-btn").addEventListener("click", async () => {
         if (!currentOrder) return;
+        const lines = Array.from(document.querySelectorAll("#order-lines .qty-input")).map((input) => ({
+          code: input.dataset.code || "",
+          qty: Number(input.value || 0)
+        }));
         $("receive-btn").disabled = true;
         try {
-          const body = await apiFetch("/orders/" + encodeURIComponent(currentOrder.id) + "/receive", {
+          const body = await apiFetch("/public/orders/" + encodeURIComponent(currentOrder.id) + "/receive", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ receivedDate: $("receive-date").value || todayIso() })
+            body: JSON.stringify({
+              receivedDate: $("receive-date").value || todayIso(),
+              lines
+            })
           });
           renderOrder(body.record);
           const psiCount = Number(body.psiUpdated || 0);
@@ -471,11 +424,8 @@
         }
       });
 
-      syncAuthUI();
-      if (getToken()) {
-        const poParam = new URLSearchParams(location.search).get("po");
-        if (poParam) loadOrder(poParam);
-      }
+      const poParam = new URLSearchParams(location.search).get("po");
+      if (poParam) loadOrder(poParam);
     })();
   </script>
 </body>

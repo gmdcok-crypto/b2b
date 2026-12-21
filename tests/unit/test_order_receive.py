@@ -68,17 +68,16 @@ def test_receive_yangsan_updates_psi_once_and_non_yangsan_skips_psi(monkeypatch)
         client = TestClient(app)
         headers = {"Authorization": f"Bearer {token}"}
 
-        # 1) TS- prefix lookup works
-        res = client.get("/orders/TS-20261221001", headers=headers)
+        # 1) Public QR lookup works without login
+        res = client.get("/public/orders/TS-20261221001")
         assert res.status_code == 200
         assert res.json()["id"] == "20261221001"
         assert res.json()["received"] is False
 
-        # 2) 양산품 receive -> PSI inbound updated
+        # 2) Public 양산품 receive with edited qty (100 instead of 120) -> PSI inbound updated with 100
         res = client.post(
-            "/orders/20261221001/receive",
-            json={"receivedDate": "2026-12-21"},
-            headers=headers,
+            "/public/orders/20261221001/receive",
+            json={"receivedDate": "2026-12-21", "lines": [{"code": "40009429-2", "qty": 100}]},
         )
         assert res.status_code == 200
         body = res.json()
@@ -116,7 +115,7 @@ def test_receive_yangsan_updates_psi_once_and_non_yangsan_skips_psi(monkeypatch)
                 )
             )
             assert ys_entry is not None
-            assert ys_entry.qty == 120
+            assert ys_entry.qty == 100
 
             tool_entry = db.scalar(
                 select(PsiEntry).where(
