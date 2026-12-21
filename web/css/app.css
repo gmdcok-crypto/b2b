@@ -874,6 +874,7 @@ html.boot .app { visibility: hidden; }
 
 @media print {
   @page { size: A4; margin: 12mm; }
+  @page statement { size: A5 portrait; margin: 6mm; }
   body { background: #fff; }
   .app, .login, .notice, .group-modal { display: none !important; }
   .print-root { display: block; color: #000; }
@@ -886,10 +887,92 @@ html.boot .app { visibility: hidden; }
   .print-sign div { width: 90px; height: 72px; border: 1px solid #222; border-left: 0; text-align: center; font-size: 12px; padding-top: 4px; }
   .print-sign div:first-child { border-left: 1px solid #222; }
   .print-note { margin-top: 8px; font-size: 10px; color: #333; }
-  .print-root.statement h1 { letter-spacing: 0.55em; }
-  .print-parties { margin-bottom: 8px; }
-  .print-parties th { text-align: center; background: #f3f3f3; }
-  .print-parties td.lab { width: 72px; background: #fafafa; white-space: nowrap; }
+  .print-root.statement {
+    page: statement;
+    width: 136mm;
+    max-width: 136mm;
+    margin: 0 auto;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .stmt-sheet { width: 100%; font-size: 8.5px; line-height: 1.3; color: #111; }
+  .stmt-sheet table { margin-bottom: 0; font-size: 8.5px; table-layout: fixed; }
+  .stmt-sheet th, .stmt-sheet td { border: 1px solid #222; padding: 2px 4px; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; }
+  .stmt-sheet td.center, .stmt-sheet th.center { text-align: center; }
+  .stmt-title {
+    border: 1px solid #222;
+    background: #d9d9d9;
+    text-align: center;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.35em;
+    padding: 5px 0;
+    margin-bottom: 4mm;
+  }
+  .stmt-top { display: flex; gap: 3mm; align-items: stretch; margin-bottom: 3.5mm; }
+  .stmt-meta { flex: 1 1 52%; }
+  .stmt-meta th { width: 28%; background: #d9d9d9; text-align: center; font-weight: 700; }
+  .stmt-meta td { height: 6.5mm; }
+  .stmt-barcode {
+    flex: 1 1 46%;
+    border: 1px solid #222;
+    padding: 2mm 2.5mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .stmt-barcode-label { text-align: center; font-weight: 700; font-size: 9.5px; margin-bottom: 1mm; }
+  .stmt-barcode-inner {
+    flex: 1;
+    border: 1px dashed #888;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5mm 2mm;
+    min-height: 12mm;
+  }
+  .stmt-barcode-svg { width: 92%; height: 9.5mm; display: block; }
+  .stmt-barcode-text { font-size: 7.5px; letter-spacing: 0.12em; margin-top: 1px; font-variant-numeric: tabular-nums; }
+  .stmt-barcode-placeholder { color: #888; font-size: 12px; font-weight: 700; }
+  .stmt-parties { display: flex; gap: 3mm; margin-bottom: 3.5mm; }
+  .stmt-party { flex: 1 1 50%; }
+  .stmt-party-head { background: #d9d9d9; text-align: center; font-weight: 700; font-size: 9px; padding: 2.5px 4px; }
+  .stmt-party th.lab { width: 28%; background: #efefef; text-align: center; font-weight: 600; white-space: nowrap; }
+  .stmt-party th.lab-sm { width: 18%; background: #efefef; text-align: center; font-weight: 600; white-space: nowrap; }
+  .stmt-party td { height: 5.5mm; }
+  .stmt-items { margin-bottom: 3.5mm !important; }
+  .stmt-items th { background: #d9d9d9; text-align: center; font-weight: 700; padding: 3px 2px; }
+  .stmt-items td { height: 5.8mm; }
+  .stmt-items .col-no { width: 6%; }
+  .stmt-items .col-code { width: 16%; }
+  .stmt-items .col-name { width: 26%; }
+  .stmt-items .col-spec { width: 16%; }
+  .stmt-items .col-unit { width: 8%; }
+  .stmt-items .col-qty { width: 12%; }
+  .stmt-items .col-note { width: 16%; }
+  .stmt-bottom { display: flex; gap: 3mm; align-items: stretch; }
+  .stmt-remark {
+    flex: 1 1 64%;
+    border: 1px solid #222;
+    min-height: 22mm;
+    display: flex;
+    flex-direction: column;
+  }
+  .stmt-remark-tab {
+    width: 16mm;
+    background: #d9d9d9;
+    border-right: 1px solid #222;
+    border-bottom: 1px solid #222;
+    text-align: center;
+    font-weight: 700;
+    padding: 2px 0;
+  }
+  .stmt-remark-body { flex: 1; padding: 2mm 2.5mm; white-space: pre-wrap; }
+  .stmt-sign { flex: 0 0 34%; }
+  .stmt-sign th { width: 50%; background: #d9d9d9; text-align: center; font-weight: 700; height: 5.5mm; }
+  .stmt-sign td { height: 16.5mm; text-align: center; vertical-align: bottom; padding-bottom: 2mm; }
+  .stmt-sign-mark { color: #666; font-size: 8px; }
 }
 
 .group-modal {

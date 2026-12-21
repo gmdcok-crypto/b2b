@@ -4586,70 +4586,164 @@
     root.append(sign, el("p", { class: "print-note" }, "부가세 별도. " + buyerCompanyName() + " 지정 발주 양식입니다."));
   }
 
+  const CODE39_MAP = {
+    "0": "nnnwwnwnn", "1": "wnnwnnnnw", "2": "nnwwnnnnw", "3": "wnwwnnnnn",
+    "4": "nnnwwnnnw", "5": "wnnwwnnnn", "6": "nnwwwnnnn", "7": "nnnwnnwnw",
+    "8": "wnnwnnwnn", "9": "nnwwnnwnn", "A": "wnnnnwnnw", "B": "nnwnnwnnw",
+    "C": "wnwnnwnnn", "D": "nnnnwwnnw", "E": "wnnnwwnnn", "F": "nnwnwwnnn",
+    "G": "nnnnnwwnw", "H": "wnnnnwwnn", "I": "nnwnnwwnn", "J": "nnnnwwwnn",
+    "K": "wnnnnnnww", "L": "nnwnnnnww", "M": "wnwnnnnwn", "N": "nnnnwnnww",
+    "O": "wnnnwnnwn", "P": "nnwnwnnwn", "Q": "nnnnnnwww", "R": "wnnnnnwwn",
+    "S": "nnwnnnwwn", "T": "nnnnwnwwn", "U": "wwnnnnnnw", "V": "nwwnnnnnw",
+    "W": "wwwnnnnnn", "X": "nwnnwnnnw", "Y": "wwnnwnnnn", "Z": "nwwnwnnnn",
+    "-": "nwnnnnwnw", ".": "wwnnnnwnn", " ": "nwwnnnwnn", "*": "nwnnwnwnn"
+  };
+
+  function buildBarcodeSvg(value) {
+    const clean = String(value || "").toUpperCase().replace(/[^0-9A-Z\-. ]/g, "");
+    if (!clean) return null;
+    const encoded = "*" + clean + "*";
+    const ns = "http://www.w3.org/2000/svg";
+    let x = 4;
+    const rects = [];
+    for (let i = 0; i < encoded.length; i += 1) {
+      const pattern = CODE39_MAP[encoded[i]];
+      if (!pattern) continue;
+      for (let j = 0; j < pattern.length; j += 1) {
+        const w = pattern[j] === "w" ? 3 : 1;
+        if (j % 2 === 0) rects.push({ x, w });
+        x += w;
+      }
+      x += 1;
+    }
+    const width = x + 4;
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 " + width + " 36");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("class", "stmt-barcode-svg");
+    rects.forEach((bar) => {
+      const rect = document.createElementNS(ns, "rect");
+      rect.setAttribute("x", String(bar.x));
+      rect.setAttribute("y", "0");
+      rect.setAttribute("width", String(bar.w));
+      rect.setAttribute("height", "36");
+      rect.setAttribute("fill", "#111");
+      svg.appendChild(rect);
+    });
+    return svg;
+  }
+
+  function statementDateText(date) {
+    const d = date instanceof Date ? date : new Date();
+    return d.getFullYear() + "년 " + String(d.getMonth() + 1).padStart(2, "0") + "월 " + String(d.getDate()).padStart(2, "0") + "일";
+  }
+
   function printStatement(root, order) {
     const vendor =
       data.vendors.find((row) => row.name === order.vendor && !row.draft) ||
       (supplier ? supplierCompany() : null) ||
       {};
-    root.append(el("h1", {}, "거래명세표"));
-    root.append(
-      el(
-        "div",
-        { class: "print-meta" },
-        el("span", {}, buyerCompanyName() + " 지정 양식"),
-        el("span", {}, "발행일 " + formatDate(new Date()))
-      )
-    );
-    const parties = el("table", { class: "print-parties" });
-    parties.append(
+    const sheet = el("div", { class: "stmt-sheet" });
+    sheet.append(el("div", { class: "stmt-title" }, "거 래 명 세 서"));
+
+    const docNo = order.id ? "TS-" + order.id : "";
+    const meta = el("table", { class: "stmt-meta" });
+    meta.append(
+      el("tr", {}, [el("th", {}, "거래일자"), el("td", { class: "center" }, statementDateText(new Date()))]),
+      el("tr", {}, [el("th", {}, "문서번호"), el("td", {}, docNo)]),
       el("tr", {}, [
-        el("th", { colspan: "2" }, "공급자 (협력사)"),
-        el("th", { colspan: "2" }, "공급받는자 (구매사)")
+        el("th", {}, ["발주번호", el("br"), "(PO No.)"]),
+        el("td", {}, order.id || "")
       ])
     );
-    parties.append(
+
+    const barcodeInner = el("div", { class: "stmt-barcode-inner" });
+    const svg = buildBarcodeSvg(order.id || docNo);
+    if (svg) {
+      barcodeInner.append(svg, el("div", { class: "stmt-barcode-text" }, order.id || docNo));
+    } else {
+      barcodeInner.append(el("span", { class: "stmt-barcode-placeholder" }, "바코드"));
+    }
+    const barcodeBox = el("div", { class: "stmt-barcode" }, [
+      el("div", { class: "stmt-barcode-label" }, "바코드"),
+      barcodeInner
+    ]);
+    sheet.append(el("div", { class: "stmt-top" }, [meta, barcodeBox]));
+
+    const buyerTable = el("table", { class: "stmt-party" });
+    buyerTable.append(
+      el("tr", {}, [el("th", { colspan: "4", class: "stmt-party-head" }, "공급받는 자 (수요처)")]),
+      el("tr", {}, [el("th", { class: "lab" }, "회사명"), el("td", { colspan: "3" }, buyerCompanyName())]),
+      el("tr", {}, [el("th", { class: "lab" }, "사업자등록번호"), el("td", { colspan: "3" }, "")]),
+      el("tr", {}, [el("th", { class: "lab" }, "주 소"), el("td", { colspan: "3" }, "")]),
       el("tr", {}, [
-        el("td", { class: "lab" }, "상호"),
-        el("td", {}, order.vendor || vendor.name || ""),
-        el("td", { class: "lab" }, "상호"),
-        el("td", {}, buyerCompanyName())
+        el("th", { class: "lab" }, "담당자"),
+        el("td", {}, order.buyer || ""),
+        el("th", { class: "lab-sm" }, "연락처"),
+        el("td", {}, "")
       ])
     );
-    parties.append(
+
+    const vendorContact = [vendor.contact || "", vendor.title || ""].filter(Boolean).join(" ");
+    const supplierTable = el("table", { class: "stmt-party" });
+    supplierTable.append(
+      el("tr", {}, [el("th", { colspan: "4", class: "stmt-party-head" }, "공급자 (납품처)")]),
+      el("tr", {}, [el("th", { class: "lab" }, "회사명"), el("td", { colspan: "3" }, order.vendor || vendor.name || "")]),
+      el("tr", {}, [el("th", { class: "lab" }, "사업자등록번호"), el("td", { colspan: "3" }, vendor.bizNo || "")]),
+      el("tr", {}, [el("th", { class: "lab" }, "주 소"), el("td", { colspan: "3" }, vendor.address || "")]),
       el("tr", {}, [
-        el("td", { class: "lab" }, "사업자번호"),
-        el("td", {}, vendor.bizNo || ""),
-        el("td", { class: "lab" }, "담당"),
-        el("td", {}, order.buyer || "")
+        el("th", { class: "lab" }, "담당자"),
+        el("td", {}, vendorContact),
+        el("th", { class: "lab-sm" }, "연락처"),
+        el("td", {}, vendor.contactPhone || vendor.phone || "")
       ])
     );
-    parties.append(
+    sheet.append(el("div", { class: "stmt-parties" }, [buyerTable, supplierTable]));
+
+    const items = el("table", { class: "stmt-items" });
+    items.append(
       el("tr", {}, [
-        el("td", { class: "lab" }, "담당/전화"),
-        el("td", {}, [vendor.contact || "", vendor.title || "", vendor.contactPhone || vendor.phone || ""].filter(Boolean).join(" / ") || ""),
-        el("td", { class: "lab" }, "통화/부가세"),
-        el("td", {}, (order.currency || "KRW") + " / " + (order.vat || "별도"))
+        el("th", { class: "col-no" }, "No."),
+        el("th", { class: "col-code" }, "품번"),
+        el("th", { class: "col-name" }, "품명"),
+        el("th", { class: "col-spec" }, "규격"),
+        el("th", { class: "col-unit" }, "단위"),
+        el("th", { class: "col-qty" }, "납품수량"),
+        el("th", { class: "col-note" }, "비고")
       ])
     );
-    const head = el("table");
-    head.append(printRow(["발주번호", order.id, "발주일", order.date, "납기일", order.due, "상태", order.status]));
-    head.append(printRow(["비고", order.note || " ", "", "", "", "", "", ""]));
-    const sign = el("div", { class: "print-sign" }, el("div", {}, "인수"), el("div", {}, "공급자"));
-    root.append(
-      parties,
-      head,
-      printOrderLines(order),
-      sign,
-      el(
-        "p",
-        { class: "print-note" },
-        "부가세 별도. 본 거래명세표는 " +
-          buyerCompanyName() +
-          " 발주(" +
-          order.id +
-          ") 기준으로 작성하는 구매사 지정 양식입니다."
-      )
+    const lines = order.lines || [];
+    const rowCount = Math.max(15, lines.length);
+    for (let i = 0; i < rowCount; i += 1) {
+      const line = lines[i];
+      items.append(
+        el("tr", {}, [
+          el("td", { class: "center" }, String(i + 1)),
+          el("td", {}, line ? line.code || "" : ""),
+          el("td", {}, line ? line.name || "" : ""),
+          el("td", {}, line ? line.spec || "" : ""),
+          el("td", { class: "center" }, line ? line.unit || "" : ""),
+          el("td", { class: "num" }, line ? qty(line.qty) : ""),
+          el("td", {}, line ? line.note || "" : "")
+        ])
+      );
+    }
+    sheet.append(items);
+
+    const remark = el("div", { class: "stmt-remark" }, [
+      el("div", { class: "stmt-remark-tab" }, "비 고"),
+      el("div", { class: "stmt-remark-body" }, order.note || "")
+    ]);
+    const sign = el("table", { class: "stmt-sign" });
+    sign.append(
+      el("tr", {}, [el("th", {}, "납품자"), el("th", {}, "인수자")]),
+      el("tr", {}, [
+        el("td", {}, el("span", { class: "stmt-sign-mark" }, "(서명)")),
+        el("td", {}, el("span", { class: "stmt-sign-mark" }, "(서명)"))
+      ])
     );
+    sheet.append(el("div", { class: "stmt-bottom" }, [remark, sign]));
+    root.append(sheet);
   }
 
   function printOrderLines(order) {
