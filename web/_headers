@@ -1,0 +1,5 @@
+/receive.html
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/sw-receive.js
+  Cache-Control: no-cache, no-store, must-revalidate

@@ -8,6 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>입고확인 · (주)지에스테크</title>
   <link rel="manifest" href="manifest-receive.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -139,7 +141,10 @@
 <body>
   <header>
     <h1>입고확인</h1>
-    <span class="sub">(주)지에스테크</span>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button type="button" id="install-btn" hidden style="background:rgba(255,255,255,0.2);color:#fff;border:0;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer;">앱 설치</button>
+      <span class="sub">(주)지에스테크</span>
+    </div>
   </header>
 
   <main>
@@ -422,6 +427,24 @@
           $("receive-btn").disabled = false;
           showMsg(err.message || "입고확인에 실패했습니다.", "err");
         }
+      });
+
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("sw-receive.js").catch(() => {});
+      }
+
+      let deferredPrompt = null;
+      window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        $("install-btn").hidden = false;
+      });
+      $("install-btn").addEventListener("click", async () => {
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        await deferredPrompt.userChoice.catch(() => {});
+        deferredPrompt = null;
+        $("install-btn").hidden = true;
       });
 
       const poParam = new URLSearchParams(location.search).get("po");
