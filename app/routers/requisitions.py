@@ -35,11 +35,17 @@ class RequestBody(BaseModel):
     dueDate: str = ""
     company: str = ""
     department: str = ""
+    writer: str = Field(default="", max_length=100)
     lines: list[LineBody] = Field(default_factory=list)
+
+
+class SignBody(BaseModel):
+    name: str = Field(default="", max_length=100)
 
 
 class RejectBody(BaseModel):
     note: str = Field(default="", max_length=200)
+    name: str = Field(default="", max_length=100)
 
 
 class PurchaseNoteBody(BaseModel):
@@ -90,6 +96,13 @@ def resolve_assignment(account: BuyerAccount, company: str, department: str) -> 
     if dept_name not in REQ_DEPARTMENTS[company_name]:
         raise AppError("invalid_department", "해당 회사의 청구 부서를 선택하세요.")
     return company_name, dept_name
+
+
+def person_name(value: str, fallback: str) -> str:
+    name = (value or "").strip() or (fallback or "").strip()
+    if not name:
+        raise AppError("invalid_name", "이름을 입력하세요.")
+    return name[:100]
 
 
 def parse_day(value: str, label: str, *, required: bool) -> date | None:
@@ -261,7 +274,7 @@ def create_purchase_request(
         due_date=due_date,
         status="작성",
         writer_username=account.username,
-        writer_name=account.display_name,
+        writer_name=person_name(body.writer, account.display_name),
     )
     db.add(row)
     db.flush()
@@ -288,7 +301,7 @@ def update_purchase_request(
     if is_shared_requisition_user(account):
         row.company, row.department = resolve_assignment(account, body.company or row.company, body.department or row.department)
     row.writer_username = account.username
-    row.writer_name = account.display_name
+    row.writer_name = person_name(body.writer, row.writer_name or account.display_name)
     row.updated_at = naive_now_kst()
     replace_lines(db, row, body.lines)
     audit = add_audit(db, user=account.display_name, action="수정", target=row.doc_no, after=row.status)
@@ -330,9 +343,9 @@ def submit_purchase_request(
     row.status = "결재중"
     row.reject_note = ""
     row.writer_username = account.username
-    row.writer_name = account.display_name
+    row.writer_name = person_name(row.writer_name, account.display_name)
     row.updated_at = naive_now_kst()
-    audit = add_audit(db, user=account.display_name, action="결재요청", target=row.doc_no, before=before, after="결재중")
+    audit = add_audit(db, user=row.writer_name, action="결재요청", target=row.doc_no, before=before, after="결재중")
     db.commit()
     db.refresh(audit)
     return {"record": public_request(row, lines), "audit": audit_public(audit)}
@@ -341,6 +354,7 @@ def submit_purchase_request(
 @router.post("/purchase-requests/{doc_no}/approve")
 def approve_purchase_request(
     doc_no: str,
+    body: SignBody | None = None,
     authorization: str | None = Header(default=None),
     db: Session = Depends(db_session),
 ) -> dict:
@@ -352,11 +366,11 @@ def approve_purchase_request(
         raise AppError("invalid_status", "결재중인 청구서만 승인할 수 있습니다.", 409)
     row.status = "부서승인"
     row.approver_username = account.username
-    row.approver_name = account.display_name
+    row.approver_name = person_name(body.name if body else "", account.display_name)
     row.approved_at = naive_now_kst()
     row.reject_note = ""
     row.updated_at = row.approved_at
-    audit = add_audit(db, user=account.display_name, action="승인", target=row.doc_no, before="결재중", after="부서승인")
+    audit = add_audit(db, user=row.approver_name, action="승인", target=row.doc_no, before="결재중", after="부서승인")
     db.commit()
     db.refresh(audit)
     return {"record": public_request(row, lines_of(db, [row.id]).get(row.id, [])), "audit": audit_public(audit)}
@@ -381,10 +395,10 @@ def reject_purchase_request(
     row.status = "반려"
     row.reject_note = note[:200]
     row.approver_username = account.username
-    row.approver_name = account.display_name
+    row.approver_name = person_name(body.name, account.display_name)
     row.approved_at = None
     row.updated_at = naive_now_kst()
-    audit = add_audit(db, user=account.display_name, action="반려", target=row.doc_no, before="결재중", after="반려", note=note[:200])
+    audit = add_audit(db, user=row.approver_name, action="반려", target=row.doc_no, before="결재중", after="반려", note=note[:200])
     db.commit()
     db.refresh(audit)
     return {"record": public_request(row, lines_of(db, [row.id]).get(row.id, [])), "audit": audit_public(audit)}

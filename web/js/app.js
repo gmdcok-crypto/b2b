@@ -2840,7 +2840,7 @@
       requestDate: iso,
       dueDate: "",
       status: "작성",
-      writer: state.buyerName,
+      writer: "",
       approver: "",
       rejectNote: "",
       purchaseNote: "",
@@ -2859,6 +2859,7 @@
       dueDate: row.dueDate || "",
       company: row.company || "",
       department: row.department || "",
+      writer: String(row.writer || "").trim(),
       lines: (row.lines || []).map((line) => ({
         name: line.name || "",
         spec: line.spec || "",
@@ -2914,6 +2915,10 @@
       toast("회사와 부서를 선택하세요.");
       return;
     }
+    if (!String(row.writer || "").trim()) {
+      toast("청구 담당 이름을 입력하세요.");
+      return;
+    }
     const creating = !!row.draft;
     const path = creating ? "/purchase-requests" : "/purchase-requests/" + encodeURIComponent(row.id);
     requisitionRequest(path, creating ? "POST" : "PATCH", requisitionPayload(row))
@@ -2930,6 +2935,10 @@
       toast("저장한 뒤 결재요청하세요.");
       return;
     }
+    if (!String(row.writer || "").trim()) {
+      toast("청구 담당 이름을 입력하세요.");
+      return;
+    }
     requisitionRequest("/purchase-requests/" + encodeURIComponent(row.id), "PATCH", requisitionPayload(row))
       .then(() => requisitionRequest("/purchase-requests/" + encodeURIComponent(row.id) + "/submit", "POST"))
       .then((saved) => {
@@ -2942,8 +2951,13 @@
   function approveRequisition() {
     const row = selectedRequisition();
     if (!row) return;
+    const name = String(row.approver || "").trim();
+    if (!name) {
+      toast("승인자 이름을 입력하세요.");
+      return;
+    }
     confirmNotice(row.id + " 청구서를 승인할까요?", () => {
-      requisitionRequest("/purchase-requests/" + encodeURIComponent(row.id) + "/approve", "POST")
+      requisitionRequest("/purchase-requests/" + encodeURIComponent(row.id) + "/approve", "POST", { name: name })
         .then((saved) => {
           applyRequisition(saved);
           toast("청구서를 승인했습니다.");
@@ -2961,7 +2975,7 @@
       return;
     }
     confirmNotice(row.id + " 청구서를 반려할까요?", () => {
-      requisitionRequest("/purchase-requests/" + encodeURIComponent(row.id) + "/reject", "POST", { note: note })
+      requisitionRequest("/purchase-requests/" + encodeURIComponent(row.id) + "/reject", "POST", { note: note, name: String(row.approver || "").trim() })
         .then((saved) => {
           applyRequisition(saved);
           toast("청구서를 반려했습니다.");
@@ -3008,9 +3022,25 @@
       el("th", {}, "담당"),
       el("th", {}, "승인")
     ]));
+    const writerCell = el("td");
+    if (writerEdit) {
+      const writerInput = el("input", { value: record.writer || "", placeholder: "이름 입력", maxlength: "100" });
+      writerInput.addEventListener("input", () => { record.writer = writerInput.value; });
+      writerCell.append(writerInput);
+    } else {
+      writerCell.textContent = record.writer || "";
+    }
+    const approverCell = el("td");
+    if (approverEdit) {
+      const approverInput = el("input", { value: record.approver || "", placeholder: "이름 입력", maxlength: "100" });
+      approverInput.addEventListener("input", () => { record.approver = approverInput.value; });
+      approverCell.append(approverInput);
+    } else {
+      approverCell.textContent = record.status === "부서승인" || record.status === "반려" ? (record.approver || "") : "";
+    }
     sign.append(el("tr", {}, [
-      el("td", {}, record.writer || ""),
-      el("td", {}, record.status === "부서승인" ? (record.approver || "") : ""),
+      writerCell,
+      approverCell,
       el("td", {}, ""),
       el("td", {}, record.status === "부서승인" ? "확인" : "")
     ]));

@@ -134,6 +134,7 @@ def test_shared_accounts_choose_company_and_department(monkeypatch):
                 "requestDate": "2026-12-29",
                 "company": "지엠에스이모빌리티(주)",
                 "department": "가공3_BEV(GMS)",
+                "writer": "김청구",
                 "lines": [{"name": "필터", "spec": "A", "purpose": "집진", "qty": 2, "note": ""}],
             },
         )
@@ -141,11 +142,14 @@ def test_shared_accounts_choose_company_and_department(monkeypatch):
         doc_no = created.json()["record"]["id"]
         assert created.json()["record"]["company"] == "지엠에스이모빌리티(주)"
         assert created.json()["record"]["department"] == "가공3_BEV(GMS)"
+        assert created.json()["record"]["writer"] == "김청구"
 
         assert client.post(f"/purchase-requests/{doc_no}/submit", headers=writer).status_code == 200
-        approved = client.post(f"/purchase-requests/{doc_no}/approve", headers=approver)
+        approved = client.post(f"/purchase-requests/{doc_no}/approve", headers=approver, json={"name": "박승인"})
         assert approved.status_code == 200
         assert approved.json()["record"]["status"] == "부서승인"
+        assert approved.json()["record"]["writer"] == "김청구"
+        assert approved.json()["record"]["approver"] == "박승인"
         assert client.get("/purchase-requests", headers=purchase).json()[0]["id"] == doc_no
     finally:
         app.dependency_overrides.clear()

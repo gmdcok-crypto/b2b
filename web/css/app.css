@@ -1484,11 +1484,14 @@ html.boot .app { visibility: hidden; }
 .req-sheet { padding: 8px 10px 0; min-width: 520px; }
 .req-sheet h2 { margin: 0 0 8px; text-align: center; letter-spacing: 0.18em; font-size: 20px; white-space: nowrap; }
 .req-sign, .req-meta, .req-lines { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+.req-sign { table-layout: fixed; }
+.req-sign th, .req-sign td { width: 25%; }
 .req-sign th, .req-sign td, .req-meta th, .req-meta td, .req-lines th, .req-lines td { border: 1px solid #8aa0b3; padding: 4px 6px; font-size: 12px; }
 .req-sign th, .req-meta th, .req-lines th { background: #e7eef4; text-align: center; white-space: nowrap; }
 .req-sign td { height: 36px; text-align: center; }
 .req-meta th { width: 72px; }
-.req-meta input, .req-lines input, .req-note textarea, .req-note input { width: 100%; border: 0; background: #fffdf6; font: inherit; }
+.req-meta input, .req-lines input, .req-note textarea, .req-note input, .req-sign input { width: 100%; border: 0; background: #fffdf6; font: inherit; box-sizing: border-box; }
+.req-sign input { text-align: center; }
 .req-lines { min-width: 520px; }
 .req-lines td.seq { width: 42px; text-align: center; }
 .line-scroll .req-lines, .line-scroll .req-note { margin: 8px 10px; width: calc(100% - 20px); }
