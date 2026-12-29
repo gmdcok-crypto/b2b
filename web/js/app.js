@@ -1806,7 +1806,7 @@
     }
     headerFields(record).forEach((row) => {
       row.forEach((field) => {
-        form.append(el("div", { class: "lab" }, field.label));
+        form.append(el("div", { class: "lab" + (field.rowStart ? " row-start" : "") }, field.label));
         const editable = field.edit && canEdit(record);
         const wrap = el("div", { class: "val" + (field.span ? " span" : "") + (editable || field.file || field.attachment ? " edit" : "") });
         let input;
@@ -2357,9 +2357,9 @@
         [
           { label: "청구회사", key: "reqCompany", edit: true, options: ["전체", ...REQ_COMPANIES], allowEmpty: true, after: () => { record.reqDept = record.reqCompany === "전체" ? "전체" : ""; paintDetail(); } },
           { label: "청구부서", key: "reqDept", edit: true, options: reqDeptOptions(record.reqCompany), allowEmpty: true }
-        ]
+        ],
+        [{ label: "비밀번호", key: "password", edit: true, span: true, rowStart: true }]
       ];
-      rows.push([{ label: "비밀번호", key: "password", edit: true, span: true }]);
       return rows;
     }
     if (state.module === "products") {

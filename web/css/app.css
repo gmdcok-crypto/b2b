@@ -534,6 +534,7 @@ html.boot .app { visibility: hidden; }
   color: #31485b;
   font-size: 12px;
 }
+.lab.row-start { grid-column-start: 1; }
 .val { display: flex; background: var(--lock); position: relative; }
 .val.edit { background: var(--edit); }
 .val input, .val select {
