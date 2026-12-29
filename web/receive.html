@@ -170,9 +170,9 @@
     </section>
 
     <section class="card" id="scan-card">
-      <h2>거래명세표 QR 스캔 / 조회</h2>
+      <h2>거래명세표 바코드 / QR 스캔</h2>
       <div class="row" style="margin-bottom: 8px;">
-        <button type="button" class="btn primary full" id="scan-btn">카메라로 QR 스캔</button>
+        <button type="button" class="btn primary full" id="scan-btn">카메라로 바코드 스캔</button>
         <button type="button" class="btn" id="scan-stop-btn" hidden>중지</button>
       </div>
       <div class="scanner-wrap" id="scanner-wrap" hidden>
@@ -356,9 +356,12 @@
           $("scanner-wrap").hidden = false;
           $("scan-stop-btn").hidden = false;
           $("scan-btn").disabled = true;
-          showMsg("거래명세표의 QR코드를 화면 중앙에 맞춰주세요.", "info");
+          showMsg("거래명세표의 바코드를 화면 중앙에 맞춰주세요.", "info");
 
-          const detector = "BarcodeDetector" in window ? new window.BarcodeDetector({ formats: ["qr_code"] }) : null;
+          const detector =
+            "BarcodeDetector" in window
+              ? new window.BarcodeDetector({ formats: ["code_39", "code_128", "qr_code"] })
+              : null;
           const canvas = $("scan-canvas");
           const ctx = canvas.getContext("2d", { willReadFrequently: true });
 

@@ -521,6 +521,10 @@ html.boot .app { visibility: hidden; }
   grid-template-columns: 76px minmax(110px, 1.35fr) 76px minmax(78px, 0.8fr) 76px minmax(100px, 1fr) 76px minmax(72px, 0.75fr);
   border-bottom: 1px solid var(--line);
 }
+.form.req-form {
+  display: block;
+  overflow: auto;
+}
 .lab, .val { min-width: 0; min-height: var(--row); border-bottom: 1px solid #e1e8ee; border-right: 1px solid #e1e8ee; }
 .lab {
   display: flex;
@@ -918,24 +922,22 @@ html.boot .app { visibility: hidden; }
     border: 1px solid #222;
     padding: 1mm 2mm;
     display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: center;
-    gap: 3mm;
+    flex-direction: column;
+    justify-content: space-between;
   }
-  .stmt-barcode-label { text-align: center; font-weight: 700; font-size: 8.5px; margin-bottom: 0; }
+  .stmt-barcode-label { text-align: center; font-weight: 700; font-size: 8px; margin-bottom: 0.5mm; }
   .stmt-barcode-inner {
+    flex: 1;
     border: 1px dashed #888;
     display: flex;
-    flex-direction: row;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2.5mm;
     padding: 0.8mm 2mm;
   }
-  .stmt-barcode-svg { width: 92%; height: 9.5mm; display: block; }
+  .stmt-barcode-svg { width: 96%; height: 8.5mm; display: block; }
   .stmt-qr-svg { width: 11.5mm; height: 11.5mm; display: block; }
-  .stmt-barcode-text { font-size: 7.5px; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
+  .stmt-barcode-text { font-size: 7.5px; letter-spacing: 0.14em; margin-top: 0.5mm; font-variant-numeric: tabular-nums; }
   .stmt-barcode-placeholder { color: #888; font-size: 11px; font-weight: 700; }
   .stmt-parties { display: flex; gap: 3mm; margin-bottom: 1.5mm; }
   .stmt-party { flex: 1 1 50%; }
@@ -1478,3 +1480,19 @@ html.boot .app { visibility: hidden; }
 .grid.po-vendors { width: auto; min-width: 420px; }
 .grid.po-vendors th:first-child,
 .grid.po-vendors td:first-child { width: 140px; }
+
+.req-sheet { padding: 8px 10px 0; min-width: 520px; }
+.req-sheet h2 { margin: 0 0 8px; text-align: center; letter-spacing: 0.18em; font-size: 20px; white-space: nowrap; }
+.req-sign, .req-meta, .req-lines { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+.req-sign th, .req-sign td, .req-meta th, .req-meta td, .req-lines th, .req-lines td { border: 1px solid #8aa0b3; padding: 4px 6px; font-size: 12px; }
+.req-sign th, .req-meta th, .req-lines th { background: #e7eef4; text-align: center; white-space: nowrap; }
+.req-sign td { height: 36px; text-align: center; }
+.req-meta th { width: 72px; }
+.req-meta input, .req-lines input, .req-note textarea, .req-note input { width: 100%; border: 0; background: #fffdf6; font: inherit; }
+.req-lines { min-width: 520px; }
+.req-lines td.seq { width: 42px; text-align: center; }
+.line-scroll .req-lines, .line-scroll .req-note { margin: 8px 10px; width: calc(100% - 20px); }
+.req-note { border: 1px solid #8aa0b3; min-height: 72px; min-width: 520px; }
+.req-note-label { background: #e7eef4; border-bottom: 1px solid #8aa0b3; padding: 4px 6px; font-size: 12px; }
+.req-note-body, .req-note textarea, .req-note input { padding: 6px; min-height: 48px; box-sizing: border-box; }
+.req-reject { padding: 6px; color: #8f3030; font-size: 12px; }

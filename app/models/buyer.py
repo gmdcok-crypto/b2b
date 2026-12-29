@@ -33,6 +33,8 @@ class BuyerAccount(Base):
     display_name: Mapped[str] = mapped_column(String(100))
     role: Mapped[str] = mapped_column(String(20))
     dept_group: Mapped[str] = mapped_column(String(20), default="구매", server_default="구매")
+    req_company: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    req_dept: Mapped[str] = mapped_column(String(40), default="", server_default="")
     password_hash: Mapped[str] = mapped_column(String(255))
     password_set_at: Mapped[datetime] = mapped_column(DateTime)
     use_status: Mapped[str] = mapped_column(String(10), default="사용", server_default="사용")

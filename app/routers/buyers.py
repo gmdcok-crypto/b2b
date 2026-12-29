@@ -17,6 +17,7 @@ from app.services.buyers import (
     clean_display_name,
     clean_group,
     clean_password,
+    clean_req_assignment,
     clean_username,
     clean_use,
     ensure_buyer_accounts,
@@ -34,6 +35,8 @@ class BuyerBody(BaseModel):
     name: str = Field(default="", max_length=100)
     role: str = Field(default="담당", max_length=20)
     group: str = Field(default="구매", max_length=20)
+    reqCompany: str = Field(default="", max_length=100)
+    reqDept: str = Field(default="", max_length=40)
     use: str = Field(default="사용", max_length=10)
     password: str = Field(default="", max_length=200)
 
@@ -82,6 +85,7 @@ def create_buyer(
     name = clean_display_name(body.name)
     role = role_key(body.role)
     group = clean_group(body.group or "구매")
+    req_company, req_dept = clean_req_assignment(body.reqCompany, body.reqDept)
     use = clean_use(body.use or "사용")
     password = clean_password(body.password)
     ensure_role_coverage(db, next_role=role, next_use=use)
@@ -91,6 +95,8 @@ def create_buyer(
         display_name=name,
         role=role,
         dept_group=group,
+        req_company=req_company,
+        req_dept=req_dept,
         password_hash="pending",
         password_set_at=now,
         use_status=use,
@@ -127,6 +133,7 @@ def update_buyer(
     name = clean_display_name(body.name)
     role = role_key(body.role)
     group = clean_group(body.group or row.dept_group or "구매")
+    req_company, req_dept = clean_req_assignment(body.reqCompany, body.reqDept)
     use = clean_use(body.use or "사용")
     if me is not None and me.id == row.id and use == "중지":
         raise AppError("invalid_use", "로그인한 본인 계정은 중지할 수 없습니다.")
@@ -155,6 +162,8 @@ def update_buyer(
     row.display_name = name
     row.role = role
     row.dept_group = group
+    row.req_company = req_company
+    row.req_dept = req_dept
     row.use_status = use
     if body.password.strip():
         set_password(row, body.password)
