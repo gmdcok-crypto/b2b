@@ -40,7 +40,7 @@ def role_key(label: str) -> str:
 def clean_group(value: str) -> str:
     group = (value or "").strip()
     if group not in BUYER_GROUPS:
-        raise AppError("invalid_group", "그룹은 ADMIN, 영업, 회계, 생산, SMD, 구매 중 하나여야 합니다.")
+        raise AppError("invalid_group", "그룹은 ADMIN, 영업, 회계, 생산, SMD, 구매, 구매청구 중 하나여야 합니다.")
     return group
 
 

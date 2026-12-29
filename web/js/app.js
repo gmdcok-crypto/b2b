@@ -1046,6 +1046,7 @@
 
   function buyerRoleFoot(role) {
     if (isSmdGroupOnly()) return "SMD";
+    if (isReqOnly()) return role === "approver" ? "구매청구 승인" : "구매청구 담당";
     if (role === "admin") return "구매 관리자";
     if (role === "approver") return "구매 승인자";
     return "구매 담당";
@@ -1064,8 +1065,14 @@
     return String(state.buyerCompany || "").trim() === "전체" && String(state.buyerDept || "").trim() === "전체";
   }
 
+  function isReqGroup() {
+    return !supplier && String(state.buyerGroup || "").trim() === "구매청구";
+  }
+
   function isReqOnly() {
-    return !supplier && !isPurchaseViewer() && !!String(state.buyerCompany || "").trim() && !!String(state.buyerDept || "").trim();
+    if (supplier || isPurchaseViewer()) return false;
+    if (isReqGroup()) return true;
+    return !!String(state.buyerCompany || "").trim() && !!String(state.buyerDept || "").trim();
   }
 
   function canSeeRequisitions() {
@@ -1211,7 +1218,7 @@
       help.replaceChildren(
         el("p", {}, "1. 관리자·담당·승인자 아이디로 로그인합니다. 계정은 DB에서 관리합니다."),
         el("p", {}, "2. 단가 변경요청은 협력사가 하고, 담당은 검토, 승인자는 결제 공문 첨부 후 최종승인·반려합니다."),
-        el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다. 계정은 ADMIN(포털전체)·영업·회계·생산·SMD·구매 그룹으로 구분하며, SMD 그룹은 SMD 메뉴만 사용합니다."),
+        el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다. 계정은 ADMIN(포털전체)·영업·회계·생산·SMD·구매·구매청구 그룹으로 구분하며, SMD 그룹은 SMD 메뉴만, 구매청구 그룹은 구매청구 메뉴만 사용합니다."),
         el("p", {}, "4. 제품은 회사((주)지에스테크·지엠에스이모빌리티(주))별 생산품이며 BOM 기준으로 씁니다."),
         el("p", {}, "5. 영업 탭에서 입고처·프로젝트·수주(EDI PDF)를 관리합니다. 수주는 PDF 불러오기로 스케줄 테이블을 등록합니다."),
         el("p", {}, "6. SMD 양품관리: 일반 프로젝트는 SMD 단일 표, BEV3만 1차·2차기입입니다. 저장 시 PSI 소요에 반영됩니다."),
@@ -2806,7 +2813,7 @@
   }
 
   function accountGroupNames() {
-    return ["ADMIN", "영업", "회계", "생산", "SMD", "구매"];
+    return ["ADMIN", "영업", "회계", "생산", "SMD", "구매", "구매청구"];
   }
 
   function reqDeptOptions(company) {
@@ -3130,7 +3137,7 @@
     }
     const group = String(account.group || "").trim() || "구매";
     if (accountGroupNames().indexOf(group) < 0) {
-      toast("그룹은 ADMIN, 영업, 회계, 생산, SMD, 구매 중 하나여야 합니다.");
+      toast("그룹은 ADMIN, 영업, 회계, 생산, SMD, 구매, 구매청구 중 하나여야 합니다.");
       return;
     }
     const reqCompany = String(account.reqCompany || "").trim();

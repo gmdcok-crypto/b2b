@@ -108,8 +108,8 @@ def test_shared_accounts_choose_company_and_department(monkeypatch):
         with Session() as db:
             db.add_all(
                 [
-                    _account("order", "구매청구담당", "buyer", "생산", "전체", "전체"),
-                    _account("agree", "구매청구승인", "approver", "생산", "전체", "전체"),
+                    _account("order", "구매청구담당", "buyer", "구매청구", "전체", "전체"),
+                    _account("agree", "구매청구승인", "approver", "구매청구", "전체", "전체"),
                     _account("buyer1", "구매담당", "buyer", "구매"),
                 ]
             )

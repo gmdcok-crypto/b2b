@@ -195,6 +195,37 @@ def test_admin_can_rename_other_account_and_login_with_new_id(buyer_client: Test
     assert new_login.status_code == 200
 
 
+def test_requisition_group_can_be_saved(buyer_client: TestClient) -> None:
+    headers = _login(buyer_client, "gstec", "secret-pass")
+    created = buyer_client.post(
+        "/buyers",
+        headers=headers,
+        json={
+            "username": "order",
+            "name": "구매청구담당",
+            "role": "담당",
+            "group": "구매청구",
+            "reqCompany": "전체",
+            "reqDept": "전체",
+            "use": "사용",
+            "password": "password1",
+        },
+    )
+    assert created.status_code == 201
+    assert created.json()["record"]["group"] == "구매청구"
+    login = buyer_client.post("/auth/login", json={"username": "order", "password": "password1"})
+    assert login.status_code == 200
+    assert login.json()["group"] == "구매청구"
+
+    rejected = buyer_client.post(
+        "/buyers",
+        headers=headers,
+        json={"username": "badgroup", "name": "잘못된그룹", "role": "담당", "group": "없는그룹", "password": "password1"},
+    )
+    assert rejected.status_code == 400
+    assert rejected.json()["code"] == "invalid_group"
+
+
 def test_admin_cannot_rename_own_account(buyer_client: TestClient) -> None:
     headers = _login(buyer_client, "gstec", "secret-pass")
     denied = buyer_client.patch(
