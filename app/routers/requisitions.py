@@ -14,7 +14,7 @@ from app.core.errors import AppError
 from app.core.time import naive_now_kst, today_kst
 from app.core.tokens import require_buyer
 from app.models.buyer import BuyerAccount
-from app.models.requisition import REQ_COMPANIES, REQ_DEPARTMENTS, PurchaseRequest, PurchaseRequestLine
+from app.models.requisition import REQ_ALL, REQ_COMPANIES, REQ_DEPARTMENTS, PurchaseRequest, PurchaseRequestLine
 from app.routers.suppliers import db_session
 from app.services.audit import add_audit, audit_public
 from app.services.buyers import find_buyer
@@ -33,6 +33,8 @@ class LineBody(BaseModel):
 class RequestBody(BaseModel):
     requestDate: str = ""
     dueDate: str = ""
+    company: str = ""
+    department: str = ""
     lines: list[LineBody] = Field(default_factory=list)
 
 
@@ -56,8 +58,38 @@ def is_purchase_viewer(account: BuyerAccount) -> bool:
     return account.role == "admin" or group in ("구매", "ADMIN")
 
 
+def is_shared_requisition_user(account: BuyerAccount) -> bool:
+    return (
+        (account.req_company or "").strip() == REQ_ALL
+        and (account.req_dept or "").strip() == REQ_ALL
+        and not is_purchase_viewer(account)
+    )
+
+
 def is_department_user(account: BuyerAccount) -> bool:
-    return bool((account.req_company or "").strip() and (account.req_dept or "").strip()) and not is_purchase_viewer(account)
+    if is_purchase_viewer(account):
+        return False
+    if is_shared_requisition_user(account):
+        return True
+    return bool((account.req_company or "").strip() and (account.req_dept or "").strip())
+
+
+def can_access_request(account: BuyerAccount, row: PurchaseRequest) -> bool:
+    if is_shared_requisition_user(account):
+        return True
+    return row.company == account.req_company and row.department == account.req_dept
+
+
+def resolve_assignment(account: BuyerAccount, company: str, department: str) -> tuple[str, str]:
+    if not is_shared_requisition_user(account):
+        return account.req_company, account.req_dept
+    company_name = (company or "").strip()
+    dept_name = (department or "").strip()
+    if company_name not in REQ_COMPANIES:
+        raise AppError("invalid_company", "청구 회사를 선택하세요.")
+    if dept_name not in REQ_DEPARTMENTS[company_name]:
+        raise AppError("invalid_department", "해당 회사의 청구 부서를 선택하세요.")
+    return company_name, dept_name
 
 
 def parse_day(value: str, label: str, *, required: bool) -> date | None:
@@ -126,6 +158,8 @@ def visible_query(account: BuyerAccount):
         return stmt.where(PurchaseRequest.status == "부서승인") if account.role != "admin" else stmt
     if not is_department_user(account):
         raise AppError("forbidden", "구매청구 권한이 없습니다.", 403)
+    if is_shared_requisition_user(account):
+        return stmt
     return stmt.where(
         PurchaseRequest.company == account.req_company,
         PurchaseRequest.department == account.req_dept,
@@ -140,7 +174,7 @@ def get_visible(db: Session, account: BuyerAccount, doc_no: str) -> PurchaseRequ
         if account.role != "admin" and row.status != "부서승인":
             raise AppError("forbidden", "승인된 청구서만 확인할 수 있습니다.", 403)
         return row
-    if not is_department_user(account) or row.company != account.req_company or row.department != account.req_dept:
+    if not is_department_user(account) or not can_access_request(account, row):
         raise AppError("forbidden", "접근 권한이 없습니다.", 403)
     return row
 
@@ -173,7 +207,7 @@ def replace_lines(db: Session, row: PurchaseRequest, lines: list[LineBody]) -> N
 def require_writer(account: BuyerAccount, row: PurchaseRequest) -> None:
     if account.role != "buyer" or not is_department_user(account):
         raise AppError("forbidden", "부서 담당만 청구서를 작성할 수 있습니다.", 403)
-    if row.company != account.req_company or row.department != account.req_dept:
+    if not can_access_request(account, row):
         raise AppError("forbidden", "접근 권한이 없습니다.", 403)
     if row.status not in ("작성", "반려"):
         raise AppError("invalid_status", "작성 또는 반려 상태만 수정할 수 있습니다.", 409)
@@ -218,10 +252,11 @@ def create_purchase_request(
         raise AppError("forbidden", "부서 담당만 청구서를 작성할 수 있습니다.", 403)
     request_date = parse_day(body.requestDate, "청구일", required=True) or today_kst()
     due_date = parse_day(body.dueDate, "납기일", required=False)
+    company, department = resolve_assignment(account, body.company, body.department)
     row = PurchaseRequest(
         doc_no=next_doc_no(db),
-        company=account.req_company,
-        department=account.req_dept,
+        company=company,
+        department=department,
         request_date=request_date,
         due_date=due_date,
         status="작성",
@@ -231,7 +266,7 @@ def create_purchase_request(
     db.add(row)
     db.flush()
     replace_lines(db, row, body.lines)
-    audit = add_audit(db, user=account.display_name, action="등록", target=row.doc_no, after="작성", note=row.department)
+    audit = add_audit(db, user=account.display_name, action="등록", target=row.doc_no, after="작성", note=row.company + " / " + row.department)
     db.commit()
     db.refresh(row)
     db.refresh(audit)
@@ -250,6 +285,8 @@ def update_purchase_request(
     require_writer(account, row)
     row.request_date = parse_day(body.requestDate, "청구일", required=True) or row.request_date
     row.due_date = parse_day(body.dueDate, "납기일", required=False)
+    if is_shared_requisition_user(account):
+        row.company, row.department = resolve_assignment(account, body.company or row.company, body.department or row.department)
     row.writer_username = account.username
     row.writer_name = account.display_name
     row.updated_at = naive_now_kst()

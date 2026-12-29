@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
 REQ_STATUSES = ("작성", "결재중", "부서승인", "반려")
+REQ_ALL = "전체"
 REQ_COMPANIES = ("(주)지에스테크", "지엠에스이모빌리티(주)")
 REQ_DEPARTMENTS = {
     "(주)지에스테크": (

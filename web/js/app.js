@@ -1052,6 +1052,10 @@
     return !supplier && (state.buyerRole === "admin" || group === "구매" || group === "ADMIN");
   }
 
+  function isReqShared() {
+    return String(state.buyerCompany || "").trim() === "전체" && String(state.buyerDept || "").trim() === "전체";
+  }
+
   function isReqOnly() {
     return !supplier && !isPurchaseViewer() && !!String(state.buyerCompany || "").trim() && !!String(state.buyerDept || "").trim();
   }
@@ -1394,10 +1398,11 @@
       );
     } else if (state.module === "requisitions") {
       const statuses = isPurchaseViewer() && state.buyerRole !== "admin" ? ["전체", "부서승인"] : ["전체", "작성", "결재중", "부서승인", "반려"];
-      const companies = isReqOnly() && state.buyerCompany ? [state.buyerCompany] : ["전체", ...REQ_COMPANIES];
+      const lockedCompany = isReqOnly() && !isReqShared() && state.buyerCompany;
+      const companies = lockedCompany ? [state.buyerCompany] : ["전체", ...REQ_COMPANIES];
       box.append(
         field("상태", select("status", statuses, "전체")),
-        field("회사", select("company", companies, isReqOnly() && state.buyerCompany ? state.buyerCompany : "전체")),
+        field("회사", select("company", companies, lockedCompany ? state.buyerCompany : "전체")),
         field("검색", searchInput("q", "문서번호, 부서, 품명"))
       );
     } else if (state.module === "accounts") {
@@ -2323,7 +2328,7 @@
         ],
         [{ label: "이름", key: "name", edit: true, span: true }],
         [
-          { label: "청구회사", key: "reqCompany", edit: true, options: REQ_COMPANIES, allowEmpty: true, after: () => { record.reqDept = ""; paintDetail(); } },
+          { label: "청구회사", key: "reqCompany", edit: true, options: ["전체", ...REQ_COMPANIES], allowEmpty: true, after: () => { record.reqDept = record.reqCompany === "전체" ? "전체" : ""; paintDetail(); } },
           { label: "청구부서", key: "reqDept", edit: true, options: reqDeptOptions(record.reqCompany), allowEmpty: true }
         ]
       ];
@@ -2785,6 +2790,7 @@
   }
 
   function reqDeptOptions(company) {
+    if (company === "전체") return ["전체"];
     return (REQ_DEPARTMENTS[company] || []).slice();
   }
 
@@ -2802,8 +2808,8 @@
     const row = {
       tempId: "new-req-" + Date.now(),
       id: "",
-      company: state.buyerCompany,
-      department: state.buyerDept,
+      company: isReqShared() ? "" : state.buyerCompany,
+      department: isReqShared() ? "" : state.buyerDept,
       requestDate: iso,
       dueDate: "",
       status: "작성",
@@ -2824,6 +2830,8 @@
     return {
       requestDate: row.requestDate || "",
       dueDate: row.dueDate || "",
+      company: row.company || "",
+      department: row.department || "",
       lines: (row.lines || []).map((line) => ({
         name: line.name || "",
         spec: line.spec || "",
@@ -2873,6 +2881,10 @@
           toast("구매확인란을 저장했습니다.");
         })
         .catch((error) => toast(error.message || "구매확인란을 저장하지 못했습니다."));
+      return;
+    }
+    if (isReqShared() && (!String(row.company || "").trim() || !String(row.department || "").trim())) {
+      toast("회사와 부서를 선택하세요.");
       return;
     }
     const creating = !!row.draft;
@@ -2983,7 +2995,25 @@
       return input;
     };
     meta.append(el("tr", {}, [el("th", {}, "청구일"), el("td", {}, dateInput("requestDate", writerEdit)), el("th", {}, "납기일"), el("td", {}, dateInput("dueDate", writerEdit))]));
-    meta.append(el("tr", {}, [el("th", {}, "부서명"), el("td", { colspan: "3" }, (record.company || "") + " / " + (record.department || ""))]));
+    if (writerEdit && isReqShared()) {
+      const companySelect = el("select");
+      companySelect.append(el("option", { value: "" }, "선택"));
+      REQ_COMPANIES.forEach((name) => companySelect.append(el("option", { value: name, selected: record.company === name ? "selected" : null }, name)));
+      companySelect.value = record.company || "";
+      companySelect.addEventListener("change", () => {
+        record.company = companySelect.value;
+        record.department = "";
+        paintDetail();
+      });
+      const deptSelect = el("select");
+      deptSelect.append(el("option", { value: "" }, "선택"));
+      reqDeptOptions(record.company).forEach((name) => deptSelect.append(el("option", { value: name, selected: record.department === name ? "selected" : null }, name)));
+      deptSelect.value = record.department || "";
+      deptSelect.addEventListener("change", () => { record.department = deptSelect.value; });
+      meta.append(el("tr", {}, [el("th", {}, "회사"), el("td", {}, companySelect), el("th", {}, "부서"), el("td", {}, deptSelect)]));
+    } else {
+      meta.append(el("tr", {}, [el("th", {}, "부서명"), el("td", { colspan: "3" }, (record.company || "") + " / " + (record.department || ""))]));
+    }
     meta.append(el("tr", {}, [el("th", {}, "문서번호"), el("td", {}, record.id || "저장 후 부여"), el("th", {}, "상태"), el("td", {}, record.status || "")]));
     sheet.append(sign, meta);
     form.append(sheet);
@@ -3085,6 +3115,10 @@
     }
     const reqCompany = String(account.reqCompany || "").trim();
     const reqDept = String(account.reqDept || "").trim();
+    if ((reqCompany === "전체" || reqDept === "전체") && (reqCompany !== "전체" || reqDept !== "전체")) {
+      toast("공통 계정은 청구회사와 청구부서를 모두 전체로 선택하세요.");
+      return;
+    }
     if ((reqCompany || reqDept) && reqDeptOptions(reqCompany).indexOf(reqDept) < 0) {
       toast("청구회사와 청구부서를 함께 선택하세요.");
       return;
@@ -9444,7 +9478,7 @@
       const role = document.querySelector(".session-key");
       if (role) role.textContent = me.roleLabel || buyerRoleLabel(state.buyerRole);
       const company = document.querySelector(".session strong");
-      if (company) company.textContent = state.buyerCompany || "(주)지에스테크";
+      if (company) company.textContent = isReqShared() ? "전체 부서" : (state.buyerCompany || "(주)지에스테크");
       const foot = document.querySelector(".nav-foot");
       if (foot) foot.textContent = buyerRoleFoot(state.buyerRole);
       syncAccountsNav();

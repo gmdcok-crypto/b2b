@@ -12,7 +12,7 @@ from app.core.errors import AppError
 from app.core.passwords import hash_password, verify_password
 from app.core.time import naive_now_kst
 from app.models.buyer import BUYER_GROUPS, BUYER_ROLES, BuyerAccount
-from app.models.requisition import REQ_COMPANIES, REQ_DEPARTMENTS
+from app.models.requisition import REQ_ALL, REQ_COMPANIES, REQ_DEPARTMENTS
 
 MIN_PASSWORD = 8
 USERNAME_PATTERN_MSG = "아이디는 영문·숫자·._- 만 2~80자로 입력하세요."
@@ -49,6 +49,10 @@ def clean_req_assignment(company: str, department: str) -> tuple[str, str]:
     dept_name = (department or "").strip()
     if not company_name and not dept_name:
         return "", ""
+    if company_name == REQ_ALL or dept_name == REQ_ALL:
+        if company_name == REQ_ALL and dept_name == REQ_ALL:
+            return REQ_ALL, REQ_ALL
+        raise AppError("invalid_department", "공통 계정은 청구회사와 청구부서를 모두 전체로 선택하세요.")
     if company_name not in REQ_COMPANIES:
         raise AppError("invalid_company", "청구 회사는 (주)지에스테크 또는 지엠에스이모빌리티(주)입니다.")
     if dept_name not in REQ_DEPARTMENTS[company_name]:

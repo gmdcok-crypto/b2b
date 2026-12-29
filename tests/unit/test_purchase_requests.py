@@ -90,3 +90,63 @@ def test_department_request_approval_is_visible_to_integrated_purchase(monkeypat
     finally:
         app.dependency_overrides.clear()
         get_settings.cache_clear()
+
+
+def test_shared_accounts_choose_company_and_department(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "test-secret-key-for-purchase-request-32b")
+    get_settings.cache_clear()
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+    def override_db():
+        with Session() as db:
+            yield db
+
+    app.dependency_overrides[db_session] = override_db
+    try:
+        with Session() as db:
+            db.add_all(
+                [
+                    _account("order", "구매청구담당", "buyer", "생산", "전체", "전체"),
+                    _account("agree", "구매청구승인", "approver", "생산", "전체", "전체"),
+                    _account("buyer1", "구매담당", "buyer", "구매"),
+                ]
+            )
+            db.commit()
+
+        client = TestClient(app)
+        writer = {"Authorization": "Bearer " + issue_token(get_settings(), "order", "구매청구담당", role="buyer")[0]}
+        approver = {"Authorization": "Bearer " + issue_token(get_settings(), "agree", "구매청구승인", role="approver")[0]}
+        purchase = {"Authorization": "Bearer " + issue_token(get_settings(), "buyer1", "구매담당", role="buyer")[0]}
+
+        missing = client.post(
+            "/purchase-requests",
+            headers=writer,
+            json={"requestDate": "2026-12-29", "lines": [{"name": "필터", "qty": 1}]},
+        )
+        assert missing.status_code == 400
+
+        created = client.post(
+            "/purchase-requests",
+            headers=writer,
+            json={
+                "requestDate": "2026-12-29",
+                "company": "지엠에스이모빌리티(주)",
+                "department": "가공3_BEV(GMS)",
+                "lines": [{"name": "필터", "spec": "A", "purpose": "집진", "qty": 2, "note": ""}],
+            },
+        )
+        assert created.status_code == 201
+        doc_no = created.json()["record"]["id"]
+        assert created.json()["record"]["company"] == "지엠에스이모빌리티(주)"
+        assert created.json()["record"]["department"] == "가공3_BEV(GMS)"
+
+        assert client.post(f"/purchase-requests/{doc_no}/submit", headers=writer).status_code == 200
+        approved = client.post(f"/purchase-requests/{doc_no}/approve", headers=approver)
+        assert approved.status_code == 200
+        assert approved.json()["record"]["status"] == "부서승인"
+        assert client.get("/purchase-requests", headers=purchase).json()[0]["id"] == doc_no
+    finally:
+        app.dependency_overrides.clear()
+        get_settings.cache_clear()
