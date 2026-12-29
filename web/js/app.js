@@ -1,7 +1,7 @@
 (function () {
   const supplier = isSupplierPortal();
   const data = { orders: [], prices: [], items: [], itemGroups: [], vendors: [], accounts: [], audit: [], products: [], companies: [], boms: {}, locations: [], projects: [], salesOrders: [], requisitions: [] };
-  const TITLES = { orders: "발주(양산품)", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업", smd: "SMD", closing: "마감", requisitions: "구매청구" };
+  const TITLES = { orders: "발주(양산품)", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업", smd: "SMD", closing: "마감", requisitions: "구매청구", reqbox: "구매청구문서함" };
   const REQ_COMPANIES = ["(주)지에스테크", "지엠에스이모빌리티(주)"];
   const REQ_DEPARTMENTS = {
     "(주)지에스테크": ["주조", "가공1_HIGH", "가공2_LOW", "설비보전", "품질", "해외영업 / 구매", "영업물류", "총무회계"],
@@ -686,6 +686,14 @@
         { label: "인쇄", enable: () => !!vendor && !vendor.draft, run: printCurrent }
       ];
     }
+    if (state.module === "reqbox") {
+      const row = selectedRequisition();
+      return [
+        { label: "조회", kind: "primary", run: () => loadSuppliers() },
+        "|",
+        { label: "저장", kind: "primary", enable: () => !!(row && isPurchaseViewer() && row.status === "부서승인"), run: saveRequisition }
+      ];
+    }
     if (state.module === "requisitions") {
       const row = selectedRequisition();
       const writer = isReqOnly() && state.buyerRole === "buyer";
@@ -695,7 +703,7 @@
         { label: "조회", kind: "primary", run: () => loadSuppliers() },
         "|",
         { label: "신규", enable: () => writer, run: newRequisition },
-        { label: "저장", kind: "primary", enable: () => editable || !!(row && isPurchaseViewer() && row.status === "부서승인"), run: saveRequisition },
+        { label: "저장", kind: "primary", enable: () => editable, run: saveRequisition },
         { label: "결재요청", enable: () => !!(row && writer && !row.draft && (row.status === "작성" || row.status === "반려")), run: submitRequisition },
         { label: "승인", kind: "primary", enable: () => !!(row && approver && row.status === "결재중"), run: approveRequisition },
         { label: "반려", kind: "danger", enable: () => !!(row && approver && row.status === "결재중"), run: rejectRequisition },
@@ -940,7 +948,7 @@
       supplier ? Promise.resolve([]) : fetchList("/receiving-locations"),
       supplier ? Promise.resolve([]) : fetchList("/sales-projects"),
       supplier ? Promise.resolve([]) : fetchList("/sales-orders"),
-      supplier || !canSeeRequisitions() ? Promise.resolve([]) : fetchList("/purchase-requests")
+      supplier || !(canSeeRequisitions() || canSeeReqBox()) ? Promise.resolve([]) : fetchList("/purchase-requests")
     ]).then(([orders, prices, items, itemGroups, vendors, accounts, audit, products, companies, boms, locations, projects, salesOrders, requisitions]) => {
       if (supplier && !readAccessToken()) return;
       const drafts = {
@@ -1061,7 +1069,15 @@
   }
 
   function canSeeRequisitions() {
-    return isPurchaseViewer() || isReqOnly();
+    return isReqOnly();
+  }
+
+  function canSeeReqBox() {
+    return isPurchaseViewer();
+  }
+
+  function isReqModule() {
+    return state.module === "requisitions" || state.module === "reqbox";
   }
 
   function canOpenModule(name) {
@@ -1069,6 +1085,7 @@
     if (isReqOnly()) return name === "requisitions";
     if (isSmdGroupOnly()) return name === "smd";
     if (name === "requisitions") return canSeeRequisitions();
+    if (name === "reqbox") return canSeeReqBox();
     return true;
   }
 
@@ -1093,6 +1110,7 @@
     hide(document.querySelector('.nav > .nav-item[data-module="vendors"]'), limited);
     hide($("nav-smd"), limited);
     hide($("nav-requisitions"), !canSeeRequisitions());
+    hide($("nav-reqbox"), !canSeeReqBox());
     hide($("nav-sales"), limited);
     hide(document.querySelector('.nav > .nav-item[data-module="closing"]'), limited);
     hide(document.querySelector('.nav > .nav-item[data-module="audit"]'), limited);
@@ -1105,6 +1123,8 @@
     } else if (!isBuyerAdmin() && state.module === "accounts") {
       openModule(defaultModuleForGroup());
     } else if (state.module === "requisitions" && !canSeeRequisitions()) {
+      openModule(defaultModuleForGroup());
+    } else if (state.module === "reqbox" && !canSeeReqBox()) {
       openModule(defaultModuleForGroup());
     }
   }
@@ -1396,8 +1416,8 @@
         field("분류", select("group", ["전체", ...itemGroupNames()], "전체")),
         field("검색", searchInput("q", "협력사코드, 협력사명, 담당자"))
       );
-    } else if (state.module === "requisitions") {
-      const statuses = isPurchaseViewer() && state.buyerRole !== "admin" ? ["전체", "부서승인"] : ["전체", "작성", "결재중", "부서승인", "반려"];
+    } else if (isReqModule()) {
+      const statuses = state.module === "reqbox" && state.buyerRole !== "admin" ? ["전체", "부서승인"] : ["전체", "작성", "결재중", "부서승인", "반려"];
       const lockedCompany = isReqOnly() && !isReqShared() && state.buyerCompany;
       const companies = lockedCompany ? [state.buyerCompany] : ["전체", ...REQ_COMPANIES];
       box.append(
@@ -1531,7 +1551,7 @@
     const list = pane("list-pane", listCaption(), "list-cap");
     const splitter = el("div", { class: "splitter", role: "separator", "aria-orientation": "vertical", "aria-label": "목록 너비" });
     const detail = pane("detail-pane", detailCaption(), "detail-cap");
-    const split = state.module === "requisitions" ? Math.min(state.split, 38) : state.split;
+    const split = isReqModule() ? Math.min(state.split, 38) : state.split;
     list.style.flexBasis = split + "%";
     root.append(list, splitter, detail);
     wireSplitter(splitter, list);
@@ -1767,13 +1787,13 @@
     const form = paneNode.querySelector(".form");
     const lines = paneNode.querySelector(".line-scroll");
     const record = selectedRecord();
-    form.classList.toggle("req-form", state.module === "requisitions");
+    form.classList.toggle("req-form", isReqModule());
     form.replaceChildren();
     if (!record) {
       lines.replaceChildren(el("div", { class: "empty" }, "선택된 자료가 없습니다."));
       return;
     }
-    if (state.module === "requisitions") {
+    if (isReqModule()) {
       paintRequisitionDetail(record, form, lines);
       return;
     }
@@ -2094,7 +2114,7 @@
         { key: "groups", label: "분류", width: "120px", render: (row) => vendorClassText(row) }
       ];
     }
-    if (state.module === "requisitions") {
+    if (isReqModule()) {
       return [
         { key: "id", label: "문서번호", width: "130px" },
         { key: "requestDate", label: "청구일", width: "92px" },
@@ -2874,7 +2894,7 @@
   function saveRequisition() {
     const row = selectedRequisition();
     if (!row) return;
-    if (isPurchaseViewer() && row.status === "부서승인") {
+    if (state.module === "reqbox" && isPurchaseViewer() && row.status === "부서승인") {
       requisitionRequest("/purchase-requests/" + encodeURIComponent(row.id) + "/purchase-note", "PATCH", { note: row.purchaseNote || "" })
         .then((saved) => {
           applyRequisition(saved);
@@ -2966,7 +2986,7 @@
 
   function paintRequisitionDetail(record, form, linesHost) {
     const writerEdit = canEdit(record) && isReqOnly() && state.buyerRole === "buyer";
-    const purchaseEdit = isPurchaseViewer() && record.status === "부서승인";
+    const purchaseEdit = state.module === "reqbox" && isPurchaseViewer() && record.status === "부서승인";
     const approverEdit = isReqOnly() && state.buyerRole === "approver" && record.status === "결재중";
     const sheet = el("div", { class: "req-sheet" });
     sheet.append(el("h2", {}, "물품구매청구서"));
@@ -4367,7 +4387,7 @@
         return true;
       });
     }
-    if (state.module === "requisitions") {
+    if (isReqModule()) {
       return (data.requisitions || []).filter((row) => {
         if (filters.status && filters.status !== "전체" && row.status !== filters.status) return false;
         if (filters.company && filters.company !== "전체" && row.company !== filters.company) return false;
@@ -4579,7 +4599,7 @@
       text = (record.code || "신규") + (state.productView === "bom" ? " BOM" : " 제품");
     } else if (record && state.module === "vendors") text = (record.code || "신규") + " 협력사";
     else if (record && state.module === "accounts") text = (record.username || "신규") + " 계정";
-    else if (record && state.module === "requisitions") text = (record.id || "신규") + " 구매청구";
+    else if (record && isReqModule()) text = (record.id || "신규") + " " + TITLES[state.module];
     else if (state.module === "audit") text = "변경 이력";
     else if (state.module === "closing") text = (state.closingMonth || "마감") + " 마감";
     else if (record && state.module === "sales") {
@@ -5451,10 +5471,13 @@
     if (state.module === "sales") return true;
     if (state.module === "vendors") return true;
     if (state.module === "accounts") return true;
+    if (state.module === "reqbox") {
+      const row = selectedRequisition();
+      return !!(row && isPurchaseViewer() && row.status === "부서승인");
+    }
     if (state.module === "requisitions") {
       const row = selectedRequisition();
       if (!row) return false;
-      if (isPurchaseViewer() && row.status === "부서승인") return true;
       return isReqOnly() && state.buyerRole === "buyer" && (row.draft || row.status === "작성" || row.status === "반려");
     }
     return false;
@@ -5478,7 +5501,7 @@
     }
     if (state.module === "vendors") return selectedVendor();
     if (state.module === "accounts") return selectedAccount();
-    if (state.module === "requisitions") return selectedRequisition();
+    if (isReqModule()) return selectedRequisition();
     return null;
   }
   function selectedProduct() {
@@ -6868,7 +6891,7 @@
     }
     if (state.module === "vendors") return row.draft ? row.tempId : row.code;
     if (state.module === "accounts") return row.draft ? row.tempId : row.username;
-    if (state.module === "requisitions") return row.draft ? row.tempId : row.id;
+    if (isReqModule()) return row.draft ? row.tempId : row.id;
     return row.at + row.target;
   }
   function firstId(rows) { return rows.length ? rowId(rows[0]) : ""; }
@@ -9333,7 +9356,7 @@
     if (isSmdQualityView()) return "SMD 양품관리";
     if (state.module === "closing") return "월별 마감";
     if (supplier && state.module === "orders") return supplierViewLabel();
-    return { orders: "발주(양산품) 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정", smd: "SMD", closing: "마감" }[state.module];
+    return { orders: "발주(양산품) 목록", prices: "계약 단가", items: "품목", products: "제품", vendors: supplier ? "회사 정보" : "협력사", accounts: "구매 계정", smd: "SMD", closing: "마감", requisitions: "구매청구", reqbox: "구매청구문서함" }[state.module];
   }
   function detailCaption() {
     if (state.module === "sales") {
@@ -9348,7 +9371,7 @@
     if (isPsiView()) return "PSI 관리";
     if (isSmdQualityView()) return "양품관리";
     if (state.module === "closing") return "마감";
-    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보", smd: "SMD", closing: "마감" }[state.module];
+    return { orders: "발주 정보", prices: "단가 정보", items: "품목 정보", products: "제품 정보", vendors: supplier ? "회사 정보" : "협력사 정보", accounts: "계정 정보", smd: "SMD", closing: "마감", requisitions: "청구서", reqbox: "청구서" }[state.module];
   }
   function lineCaption() {
     if (state.module === "products" && state.productView === "bom") return "BOM 자재";
@@ -9357,7 +9380,7 @@
       if (order && order._lineView === "changes") return "변경 이력";
       return "EDI 스케줄";
     }
-    return { orders: "품목", prices: "단가 이력", items: "계약 단가", products: "안내", sales: "안내", vendors: "계약 단가", accounts: "안내", requisitions: "청구 품목" }[state.module];
+    return { orders: "품목", prices: "단가 이력", items: "계약 단가", products: "안내", sales: "안내", vendors: "계약 단가", accounts: "안내", requisitions: "청구 품목", reqbox: "청구 품목" }[state.module];
   }
   function apiBase() {
     const configured = window.SCM_CONFIG && window.SCM_CONFIG.apiBase;
