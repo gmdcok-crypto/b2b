@@ -133,7 +133,7 @@ def test_shared_accounts_choose_company_and_department(monkeypatch):
             json={
                 "requestDate": "2026-12-29",
                 "company": "지엠에스이모빌리티(주)",
-                "department": "가공3_BEV(GMS)",
+                "department": "생산",
                 "writer": "김청구",
                 "lines": [{"name": "필터", "spec": "A", "purpose": "집진", "qty": 2, "note": ""}],
             },
@@ -141,7 +141,7 @@ def test_shared_accounts_choose_company_and_department(monkeypatch):
         assert created.status_code == 201
         doc_no = created.json()["record"]["id"]
         assert created.json()["record"]["company"] == "지엠에스이모빌리티(주)"
-        assert created.json()["record"]["department"] == "가공3_BEV(GMS)"
+        assert created.json()["record"]["department"] == "생산"
         assert created.json()["record"]["writer"] == "김청구"
 
         assert client.post(f"/purchase-requests/{doc_no}/submit", headers=writer).status_code == 200

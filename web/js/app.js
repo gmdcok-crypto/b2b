@@ -4,8 +4,8 @@
   const TITLES = { orders: "발주(양산품)", prices: "단가", items: "품목", products: "제품", vendors: "협력사", accounts: "계정", audit: "이력", sales: "영업", smd: "SMD", closing: "마감", requisitions: "구매청구", reqbox: "구매청구문서함" };
   const REQ_COMPANIES = ["(주)지에스테크", "지엠에스이모빌리티(주)"];
   const REQ_DEPARTMENTS = {
-    "(주)지에스테크": ["주조", "가공1_HIGH", "가공2_LOW", "설비보전", "품질", "해외영업 / 구매", "영업물류", "총무회계"],
-    "지엠에스이모빌리티(주)": ["주조", "가공2_LOW", "가공3_BEV(GMS)", "설비보전", "품질", "해외영업 / 구매", "영업물류", "총무회계"]
+    "(주)지에스테크": ["주조", "생산", "설비보전", "품질", "해외영업 / 구매", "영업물류", "총무회계"],
+    "지엠에스이모빌리티(주)": ["주조", "생산", "설비보전", "품질", "해외영업 / 구매", "영업물류", "총무회계"]
   };
   const SUPPLIER_VIEWS = { inbox: "발주서 수신", print: "발주서 출력", statement: "거래명세표 출력" };
   const ITEM_GROUPS = ["일반구매", "치공구", "양산품"];
