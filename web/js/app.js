@@ -1046,6 +1046,7 @@
 
   function buyerRoleFoot(role) {
     if (isSmdGroupOnly()) return "SMD";
+    if (isSalesGroupOnly()) return "영업";
     if (isReqOnly()) return role === "approver" ? "구매청구 승인" : "구매청구 담당";
     if (role === "admin") return "구매 관리자";
     if (role === "approver") return "구매 승인자";
@@ -1054,6 +1055,10 @@
 
   function isSmdGroupOnly() {
     return !supplier && String(state.buyerGroup || "").trim() === "SMD";
+  }
+
+  function isSalesGroupOnly() {
+    return !supplier && String(state.buyerGroup || "").trim() === "영업";
   }
 
   function isPurchaseViewer() {
@@ -1091,6 +1096,7 @@
     if (supplier) return true;
     if (isReqOnly()) return name === "requisitions";
     if (isSmdGroupOnly()) return name === "smd";
+    if (isSalesGroupOnly()) return name === "sales";
     if (name === "requisitions") return canSeeRequisitions();
     if (name === "reqbox") return canSeeReqBox();
     return true;
@@ -1098,14 +1104,17 @@
 
   function defaultModuleForGroup() {
     if (isReqOnly()) return "requisitions";
-    return isSmdGroupOnly() ? "smd" : "orders";
+    if (isSmdGroupOnly()) return "smd";
+    if (isSalesGroupOnly()) return "sales";
+    return "orders";
   }
 
   function syncGroupNav() {
     if (supplier) return;
     const smdOnly = isSmdGroupOnly();
+    const salesOnly = isSalesGroupOnly();
     const reqOnly = isReqOnly();
-    const limited = smdOnly || reqOnly;
+    const limited = smdOnly || salesOnly || reqOnly;
     const hide = (node, on) => {
       if (node) node.hidden = !!on;
     };
@@ -1115,10 +1124,10 @@
     hide(document.querySelector('.nav > .nav-item[data-module="items"]'), limited);
     hide($("nav-products"), limited);
     hide(document.querySelector('.nav > .nav-item[data-module="vendors"]'), limited);
-    hide($("nav-smd"), limited);
+    hide($("nav-smd"), reqOnly || salesOnly);
     hide($("nav-requisitions"), !canSeeRequisitions());
     hide($("nav-reqbox"), !canSeeReqBox());
-    hide($("nav-sales"), limited);
+    hide($("nav-sales"), smdOnly || reqOnly);
     hide(document.querySelector('.nav > .nav-item[data-module="closing"]'), limited);
     hide(document.querySelector('.nav > .nav-item[data-module="audit"]'), limited);
     const accountsNav = $("nav-accounts");
@@ -1127,6 +1136,8 @@
       openModule("requisitions");
     } else if (smdOnly && state.module !== "smd") {
       openModule("smd", { smdView: "quality" });
+    } else if (salesOnly && state.module !== "sales") {
+      openModule("sales", { salesView: "locations" });
     } else if (!isBuyerAdmin() && state.module === "accounts") {
       openModule(defaultModuleForGroup());
     } else if (state.module === "requisitions" && !canSeeRequisitions()) {
@@ -1218,7 +1229,7 @@
       help.replaceChildren(
         el("p", {}, "1. 관리자·담당·승인자 아이디로 로그인합니다. 계정은 DB에서 관리합니다."),
         el("p", {}, "2. 단가 변경요청은 협력사가 하고, 담당은 검토, 승인자는 결제 공문 첨부 후 최종승인·반려합니다."),
-        el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다. 계정은 ADMIN(포털전체)·영업·회계·생산·SMD·구매·구매청구 그룹으로 구분하며, SMD 그룹은 SMD 메뉴만, 구매청구 그룹은 구매청구 메뉴만 사용합니다."),
+        el("p", {}, "3. 계정 메뉴는 관리자만 사용할 수 있습니다. 계정은 ADMIN(포털전체)·영업·회계·생산·SMD·구매·구매청구 그룹으로 구분하며, SMD 그룹은 SMD 메뉴만, 영업 그룹은 영업 메뉴만, 구매청구 그룹은 구매청구 메뉴만 사용합니다."),
         el("p", {}, "4. 제품은 회사((주)지에스테크·지엠에스이모빌리티(주))별 생산품이며 BOM 기준으로 씁니다."),
         el("p", {}, "5. 영업 탭에서 입고처·프로젝트·수주(EDI PDF)를 관리합니다. 수주는 PDF 불러오기로 스케줄 테이블을 등록합니다."),
         el("p", {}, "6. SMD 양품관리: 일반 프로젝트는 SMD 단일 표, BEV3만 1차·2차기입입니다. 저장 시 PSI 소요에 반영됩니다."),
@@ -9546,6 +9557,8 @@
         openModule("requisitions");
       } else if (isSmdGroupOnly() && state.module !== "smd") {
         openModule("smd", { smdView: "quality" });
+      } else if (isSalesGroupOnly() && state.module !== "sales") {
+        openModule("sales", { salesView: "locations" });
       }
     }
     loadSuppliers();
